@@ -108,28 +108,33 @@ Define a shared `MediaPlaybackController` contract for high-level operations and
 
 The shared layer must not assume identical codec, DRM, subtitle, picture-in-picture, casting, or background-playback behavior on all platforms.
 
-## 8. Repository shape proposal
+## 8. Repository shape
 
-Start with a small number of Gradle modules and use KMP source sets for platform differentiation. Split feature modules only when build time, ownership, or dependency boundaries justify it.
+The A1 bootstrap uses the official Kotlin Multiplatform app-template module layout. This is the concrete initial project shape; feature and domain modules will be extracted only when their boundaries justify it.
 
 ```text
 root/
-├── androidApp/             # Android application shell / launcher
-├── composeApp/             # Shared Compose UI + KMP targets
+├── androidApp/             # Android application shell
+├── shared/                 # Shared Compose UI and KMP logic
 │   └── src/
 │       ├── commonMain/
 │       ├── commonTest/
 │       ├── androidMain/
 │       ├── iosMain/
-│       ├── desktopMain/
+│       ├── jvmMain/
+│       ├── jsMain/
 │       └── wasmJsMain/
-├── iosApp/                 # Xcode host project / Swift entry point
+├── iosApp/                 # SwiftUI host and Xcode project
+├── desktopApp/             # Windows/macOS/Linux JVM shell
+├── webApp/                # Separate beta web target
+├── gradle/                 # Version catalog and wrapper
 ├── docs/
-├── gradle/
-└── .github/workflows/
+└── .github/workflows/      # Cloud build and validation workflows
 ```
 
-As the project grows, extract `shared:domain`, `shared:data`, and feature modules into dedicated Gradle projects. Keep iOS and Android launchers separate from the shared Compose/KMP library. Kotlin 2.5.0 projects should use Google's Android-KMP library plugin for KMP Android library targets rather than the deprecated direct `androidTarget` integration with the conventional Android library plugin.
+The initial scaffold is based on `Kotlin/KMP-App-Template` at commit `6b6d09e4f3f5e845116422d59b658791ed6149c6` (Apache-2.0). CopyACGN keeps its own root license and records the upstream template license and source provenance under `licenses/` and `THIRD_PARTY_NOTICES.md`.
+
+The initial committed source directories are `shared/src/commonMain/` and `shared/src/iosMain/`. Android, JVM/Desktop, and Web source sets are declared by the KMP build and can receive platform-specific files when required; empty source directories are not committed merely to mirror a diagram.
 
 ## 9. Quality gates
 

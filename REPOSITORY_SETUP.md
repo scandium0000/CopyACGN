@@ -1,10 +1,15 @@
-# GitHub repository setup
+# Repository and development workflow
 
-1. Create a new **empty** GitHub repository under the intended owner/account.
-2. Choose the final repository name and visibility (private during early development is fine; Apache-2.0 still remains the project license).
-3. Do not ask GitHub to add a README, `.gitignore`, or license during creation; those files are already in this bootstrap package.
-4. Extract this archive and push its contents to the new repository's default branch.
-5. Before enabling code reuse, inspect and pin the exact Copycopy source commit and add file-level provenance records.
-6. Before the first A1 code commit, re-check the proposed toolchain versions and run the first Gradle build; the A0 version table is a proposed baseline, not a successful-build claim.
+- Repository: `scandium0000/CopyACGN`
+- Default branch: `main`
+- Development model: GitHub browser editing + GitHub Actions cloud builds.
+- GitHub Codespaces is optional and is not required for project development.
 
-The connected GitHub integration used for this review currently exposes repository read and existing-repository file/branch operations, but not a create-repository action. Remote repository creation must therefore be performed in GitHub's New repository flow.
+## Workflows
+
+- `A1 - Generate CopyACGN KMP Scaffold`: one-time generation from the pinned Kotlin Multiplatform app template, followed by shared tests, Android debug APK build, and Linux desktop build.
+- `CI`: runs shared tests, Android debug build, and Linux desktop build for later pushes and pull requests.
+- `iOS Framework Smoke Test`: manual macOS/Xcode framework compilation.
+- `Web Preview Build (Beta)`: manual WebAssembly preview build; Web remains a gated target.
+
+Build versions are pinned in `gradle/libs.versions.toml` and `gradle/wrapper/gradle-wrapper.properties`. Do not change them independently; review the Kotlin/Gradle/AGP/Xcode compatibility matrix first.

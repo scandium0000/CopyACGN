@@ -13,6 +13,8 @@
 
 ## A1 — New repository and multiplatform bootstrap
 
+**Status:** KMP/CMP scaffold generation and the first Linux build/test gate are automated in GitHub Actions. Platform validation remains in progress.
+
 Deliverables:
 - Create a new GitHub repository under the product's chosen name.
 - Generate a KMP + CMP project with Android launcher, iOS host, desktop target, and Web target behind a separate validation gate.

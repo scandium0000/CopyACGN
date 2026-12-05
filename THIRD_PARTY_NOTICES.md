@@ -27,6 +27,18 @@ Copycopy is currently a design, behavior, and code-reference project. **No Copyc
 4. Do not assume a PR is merged or that its code is present in the upstream default branch. Pin and inspect the exact fork/branch/commit used.
 5. Re-audit known defects before reuse; see `docs/COPYCOPY_DEFECT_AUDIT.md`.
 
-## Other dependencies
+## Initial runtime dependency baseline
 
-No third-party runtime dependencies have been selected or bundled in this bootstrap package. Add dependency names, versions, license identifiers, and source URLs here as the build is initialized.
+The generated KMP scaffold declares its direct dependencies and pinned versions in `gradle/libs.versions.toml` and module build files. The initial set includes Kotlin/Compose Multiplatform, AndroidX Activity and Lifecycle, Compose Navigation and Material components, Kotlin Coroutines, Ktor, kotlinx.serialization, and Coil. These are resolved build dependencies, not copied source files.
+
+Before distributing application binaries, generate and review a complete dependency/license inventory, including transitive dependencies, and add exact versions, SPDX identifiers, and attribution requirements here. No dependency is approved for redistribution solely because it appears in the scaffold.
+
+
+## Kotlin Multiplatform app template (initial application scaffold)
+
+- Source repository: https://github.com/Kotlin/KMP-App-Template
+- Pinned source commit: `6b6d09e4f3f5e845116422d59b658791ed6149c6`
+- License: Apache License 2.0
+- Upstream license copy: `licenses/KMP-App-Template-APACHE-2.0.txt`
+- Adaptations: package and application identifiers changed to `com.copyacgn`; root project name changed to `CopyACGN`; template demo entry screen replaced by the CopyACGN A1 shell; toolchain versions pinned to the A1 baseline.
+- The upstream template's module/build configuration and platform host structure are used as the initial scaffold. Review the pinned commit before upgrading or replacing this baseline.

@@ -1,46 +1,54 @@
-# Cross-platform Reader (working title)
+# CopyACGN
 
-A Kotlin Multiplatform application for manga reading, light-novel reading, and anime discovery/playback, designed for Android, iOS, desktop, and (as a separately gated target) Web.
+CopyACGN is a Kotlin Multiplatform application for manga reading, light-novel reading, and anime discovery/playback across Android, iOS, desktop, and (as a separately gated target) Web.
 
-> **Repository name and product name are pending confirmation.** This archive is a repository bootstrap package, not a completed application build.
+Development uses a GitHub-first workflow: source changes are managed through GitHub, while GitHub Actions performs cloud builds and tests. GitHub Codespaces is not required.
 
-## Project principles
+## Platforms
 
-- Kotlin Multiplatform for shared business logic and data contracts.
-- Compose Multiplatform for shared UI where platform behavior permits.
-- Native platform adapters for media playback, file access, background work, secure storage, and other system capabilities.
-- Provider-independent catalog and playback contracts.
-- Local-first library and progress; cloud sync can be added later without making basic reading account-dependent.
-- Explicit validation of content rights, provider terms, and media capabilities before a production integration is enabled.
-
-## Target platforms
-
-| Platform | Initial priority | Delivery note |
+| Platform | Priority | Delivery boundary |
 |---|---:|---|
-| Android | P0 | First reference implementation |
-| iOS | P0 | Requires macOS and Xcode CI |
-| Windows | P1 | Desktop packaging and media backend validation |
-| macOS | P1 | Native integration and packaging validation |
-| Linux | P1 | Supported distributions and packages to be specified |
-| Web | P2 / gated | Compose Multiplatform Web UI is treated as a beta target in the current baseline |
+| Android | P0 | First reference build and device validation |
+| iOS | P0 | macOS + Xcode runner; device/signing validation is separate |
+| Windows | P1 | Desktop build and packaging validation |
+| macOS | P1 | Desktop build and packaging validation |
+| Linux | P1 | Linux desktop build; distributions limited to tested packages |
+| Web | P2 / gated | Compose Multiplatform Web remains a beta target |
 
-See `docs/PLATFORM_MATRIX.md` and `docs/TECHNICAL_BASELINE.md`.
+## Architecture principles
 
-## Licensing
+- Kotlin Multiplatform for shared domain, application, and data contracts.
+- Compose Multiplatform for shared UI where platform behavior permits.
+- Native adapters for media playback, file access, background work, secure storage, and other system capabilities.
+- Catalog and playback capabilities are separate provider contracts.
+- Local library and progress work without requiring a third-party account.
+- Content rights and provider terms must be reviewed before production integrations are enabled.
 
-- Original project code and documentation are intended to be released under **Apache License 2.0**. See `LICENSE`.
-- Third-party code retains its own license and attribution. Copycopy-derived code, when actually migrated, must retain the applicable MIT copyright and license notices. See `THIRD_PARTY_NOTICES.md` and `licenses/Copycopy-MIT.txt`.
-- The presence of a third-party license file in this bootstrap package records a planned/possible source of reuse; it does not mean Copycopy source code has already been copied into this repository.
-
-## Architecture and roadmap
+## Repository documents
 
 - `docs/PROJECT_CHARTER.md` — product scope and principles.
-- `docs/TECHNICAL_BASELINE.md` — proposed KMP/CMP technical baseline.
+- `docs/TECHNICAL_BASELINE.md` — toolchain and architecture baseline.
 - `docs/PLATFORM_MATRIX.md` — platform support boundaries.
+- `docs/ROADMAP.md` — staged engineering plan.
 - `docs/decisions/` — architecture decision records.
-- `docs/ROADMAP.md` — staged development plan.
 - `docs/COPYCOPY_DEFECT_AUDIT.md` — known defects and migration guidance from the Copycopy reference project.
+- `THIRD_PARTY_NOTICES.md` — source provenance and attribution rules.
+
+## Build commands
+
+```bash
+./gradlew :shared:allTests
+./gradlew :androidApp:assembleDebug
+./gradlew :desktopApp:assemble
+```
 
 ## Current status
 
-A0 architecture baseline and repository licensing policy are prepared. A1 engineering initialization has not yet been built or validated. Toolchain versions remain proposed until the first Gradle build and platform smoke tests pass.
+- A0 architecture and licensing baseline: documented.
+- A1 KMP/CMP scaffold: generated from a pinned official Kotlin template.
+- Android, shared tests, and Linux desktop build validation: see the first A1 GitHub Actions run.
+- iOS and Web remain separate platform validation gates.
+
+## Licensing
+
+Original CopyACGN code and documentation are intended to be released under Apache License 2.0. Third-party code retains its own license and attribution. Copycopy-derived files, if migrated, must retain their applicable MIT notices; see `licenses/Copycopy-MIT.txt`.
