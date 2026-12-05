@@ -3,9 +3,11 @@
 """
 CopyACGN A1 KMP scaffold generator entrypoint.
 
-This script downloads a pinned, known generator revision, executes it,
-and applies the JS/Wasm executable target fix required by the current
-Kotlin Multiplatform template.
+This script downloads a pinned generator revision, executes it,
+and applies the required Gradle configuration fixes:
+
+1. Add executable binaries to the JS and Wasm browser targets.
+2. Set Android compileSdk to API 37.2 in shared and androidApp.
 
 Run from the repository root:
 
@@ -30,6 +32,12 @@ PINNED_GENERATOR_URL = (
 )
 
 GENERATOR_TIMEOUT_SECONDS = 60
+ANDROID_COMPILE_SDK_MINOR_API = 2
+
+ANDROID_BUILD_FILES = (
+    "shared/build.gradle.kts",
+    "androidApp/build.gradle.kts",
+)
 
 
 def fail(message: str) -> None:
@@ -73,7 +81,7 @@ def download_pinned_generator() -> str:
 
     required_markers = (
         "Pinned Kotlin template checkout is missing.",
-        "shared_build.write_text(shared_build_text, encoding=\"utf-8\")",
+        'shared_build.write_text(shared_build_text, encoding="utf-8")',
         "Deprecated androidLibrary DSL remains",
     )
 
@@ -174,7 +182,6 @@ def add_executable_to_target(
         )
 
     browser_match = browser_matches[0]
-
     indent = browser_match.group(1)
 
     insertion = (
@@ -244,8 +251,77 @@ def patch_shared_build_gradle() -> None:
     validate_shared_build_gradle()
 
 
+def patch_android_compile_sdk() -> None:
+    """
+    Set minorApiLevel to 2 in both generated Android build files.
+
+    The pinned generator currently writes minorApiLevel = 0.
+    This patch deliberately requires exactly one numeric declaration
+    in each file to avoid silently modifying an unexpected project.
+    """
+
+    log("Patching Android compileSdk to API 37.2...")
+
+    pattern = re.compile(
+        r"(?m)^([ \t]*minorApiLevel[ \t]*=[ \t]*)"
+        r"(\d+)"
+        r"([ \t]*)$"
+    )
+
+    for relative_path in ANDROID_BUILD_FILES:
+        build_file = ROOT / relative_path
+
+        if not build_file.is_file():
+            fail(
+                f"Required Android build file was not found: "
+                f"{relative_path}"
+            )
+
+        try:
+            build_text = build_file.read_text(encoding="utf-8")
+        except OSError as exc:
+            fail(f"Unable to read {relative_path}: {exc}")
+
+        matches = list(pattern.finditer(build_text))
+
+        if len(matches) != 1:
+            fail(
+                f"Expected exactly one numeric minorApiLevel declaration "
+                f"in {relative_path}, found {len(matches)}."
+            )
+
+        current_value = int(matches[0].group(2))
+
+        if current_value != ANDROID_COMPILE_SDK_MINOR_API:
+            build_text, replacements = pattern.subn(
+                rf"\g<1>{ANDROID_COMPILE_SDK_MINOR_API}\g<3>",
+                build_text,
+                count=1,
+            )
+
+            if replacements != 1:
+                fail(
+                    f"Could not update minorApiLevel in {relative_path}."
+                )
+
+        try:
+            build_file.write_text(
+                build_text,
+                encoding="utf-8",
+            )
+        except OSError as exc:
+            fail(f"Unable to write {relative_path}: {exc}")
+
+        log(
+            f"{relative_path}: "
+            f"minorApiLevel = {ANDROID_COMPILE_SDK_MINOR_API}"
+        )
+
+    validate_android_compile_sdk()
+
+
 def validate_shared_build_gradle() -> None:
-    """Verify the generated Gradle configuration."""
+    """Verify the generated JS/Wasm Gradle configuration."""
 
     build_file = ROOT / "shared" / "build.gradle.kts"
 
@@ -287,7 +363,44 @@ def validate_shared_build_gradle() -> None:
                 "does not contain binaries.executable()."
             )
 
-    log("Gradle configuration validation passed.")
+    log("JS/Wasm Gradle configuration validation passed.")
+
+
+def validate_android_compile_sdk() -> None:
+    """Verify both Android modules use compileSdk API 37.2."""
+
+    pattern = re.compile(
+        r"(?m)^[ \t]*minorApiLevel[ \t]*=[ \t]*(\d+)[ \t]*$"
+    )
+
+    for relative_path in ANDROID_BUILD_FILES:
+        build_file = ROOT / relative_path
+
+        if not build_file.is_file():
+            fail(
+                f"Validation failed: {relative_path} does not exist."
+            )
+
+        build_text = build_file.read_text(encoding="utf-8")
+        matches = pattern.findall(build_text)
+
+        if len(matches) != 1:
+            fail(
+                f"Validation failed: expected exactly one "
+                f"minorApiLevel declaration in {relative_path}, "
+                f"found {len(matches)}."
+            )
+
+        actual_value = int(matches[0])
+
+        if actual_value != ANDROID_COMPILE_SDK_MINOR_API:
+            fail(
+                f"Validation failed: {relative_path} uses "
+                f"minorApiLevel = {actual_value}; expected "
+                f"{ANDROID_COMPILE_SDK_MINOR_API}."
+            )
+
+    log("Android compileSdk API 37.2 validation passed.")
 
 
 def main() -> None:
@@ -309,6 +422,7 @@ def main() -> None:
     execute_original_generator(source)
 
     patch_shared_build_gradle()
+    patch_android_compile_sdk()
 
     log("A1 scaffold generation and configuration patch completed.")
 
