@@ -31,17 +31,23 @@ jobs:
           path: .kmp-template
           persist-credentials: false
 
-      - name: Verify generator script location
+      - name: Verify generator script
         shell: bash
         run: |
+          set -euo pipefail
+
           test -f generate_copyacgn.py || {
             echo "Expected generator at repository root: generate_copyacgn.py"
             exit 1
           }
+
           python3 -m py_compile generate_copyacgn.py
 
       - name: Generate and customize KMP project
-        run: python3 generate_copyacgn.py
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 generate_copyacgn.py
 
       - name: Set up JDK 21
         uses: actions/setup-java@v6
@@ -52,11 +58,67 @@ jobs:
       - name: Set up Gradle and dependency cache
         uses: gradle/actions/setup-gradle@v6
 
+      - name: Install Android SDK Platform 37.2
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+
+          if [ -z "$SDK_ROOT" ]; then
+            echo "ANDROID_HOME and ANDROID_SDK_ROOT are not set."
+            exit 1
+          fi
+
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+
+          if [ ! -x "$SDKMANAGER" ]; then
+            echo "sdkmanager not found at: $SDKMANAGER"
+            echo "Android SDK root: $SDK_ROOT"
+            exit 1
+          fi
+
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses
+
+          "$SDKMANAGER" \
+            --sdk_root="$SDK_ROOT" \
+            --install "platforms;android-37.2"
+
+      - name: Verify Android SDK Platform 37.2
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          PLATFORM_DIR="$SDK_ROOT/platforms/android-37.2"
+
+          if [ ! -d "$PLATFORM_DIR" ]; then
+            echo "Android SDK Platform 37.2 was not installed."
+            exit 1
+          fi
+
+          if [ ! -f "$PLATFORM_DIR/android.jar" ]; then
+            echo "android.jar is missing from Android SDK Platform 37.2."
+            exit 1
+          fi
+
+          echo "Android SDK Platform 37.2 is ready."
+
       - name: Update Kotlin/JS Yarn lockfile
-        run: ./gradlew --no-daemon kotlinUpgradeYarnLock
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon kotlinUpgradeYarnLock
 
       - name: Run first build and test gate
-        run: ./gradlew --no-daemon :shared:allTests :androidApp:assembleDebug :desktopApp:assemble
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          ./gradlew --no-daemon \
+            :shared:allTests \
+            :androidApp:assembleDebug \
+            :desktopApp:assemble
 
       - name: Upload Android debug APK
         uses: actions/upload-artifact@v7
@@ -69,13 +131,18 @@ jobs:
       - name: Commit generated project
         shell: bash
         run: |
+          set -euo pipefail
+
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
           git add -A
           git status --short
+
           if git diff --cached --quiet; then
             echo "No generated changes to commit."
             exit 1
           fi
+
           git commit -m "Generate CopyACGN KMP multiplatform scaffold"
           git push origin HEAD:main
