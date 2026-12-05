@@ -1,3 +1,4 @@
+
 name: A1 - Generate CopyACGN KMP Scaffold
 
 "on":
@@ -50,6 +51,9 @@ jobs:
 
       - name: Set up Gradle and dependency cache
         uses: gradle/actions/setup-gradle@v6
+
+      - name: Update Kotlin/JS Yarn lockfile
+        run: ./gradlew --no-daemon kotlinUpgradeYarnLock
 
       - name: Run first build and test gate
         run: ./gradlew --no-daemon :shared:allTests :androidApp:assembleDebug :desktopApp:assemble
