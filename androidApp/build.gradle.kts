@@ -11,6 +11,13 @@ dependencies {
     implementation(libs.compose.uiToolingPreview)
     implementation(libs.compose.foundation)
     implementation(libs.ktor.client.okhttp)
+
+    // Android instrumentation test runner and JUnit 4 integration.
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+
+    // UI Automator 2.4.1 provides the Kotlin uiAutomator { } test DSL.
+    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.4.1")
 }
 
 abstract class CopyLauncherIconTask : DefaultTask() {
@@ -47,6 +54,7 @@ android {
         targetSdk = libs.versions.android.targetSdk.get().toInt()
         versionCode = 1
         versionName = "1.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     packaging {
         resources {

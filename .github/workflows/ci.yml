@@ -16,9 +16,9 @@ concurrency:
 
 jobs:
   test-and-build:
-    name: Shared tests and Android/Desktop builds
+    name: Shared tests, Android/Desktop builds and Android emulator smoke tests
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
 
     steps:
       - name: Checkout CopyACGN
@@ -60,10 +60,53 @@ jobs:
             :androidApp:assembleDebug \
             :desktopApp:assemble
 
+      - name: Enable KVM for Android Emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run Android UI smoke tests on API 37 emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 37
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7_pro
+          disable-animations: true
+          # Keep the emulator deterministic in CI and do not restore a stale snapshot.
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          script: |
+            set +e
+            ./gradlew --no-daemon :androidApp:connectedDebugAndroidTest --stacktrace
+            test_status=$?
+
+            # Collect diagnostics before the emulator runner shuts the emulator down.
+            mkdir -p build/ci-artifacts
+            adb logcat -d -v threadtime > build/ci-artifacts/android-emulator-logcat.txt 2>&1
+            adb shell dumpsys activity activities > build/ci-artifacts/android-activity-state.txt 2>&1 || true
+
+            exit "$test_status"
+
+      - name: Upload Android instrumentation test results and emulator diagnostics
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: CopyACGN-Android-instrumented-test-results
+          path: |
+            androidApp/build/reports/androidTests/connected/**
+            androidApp/build/outputs/androidTest-results/connected/**
+            build/ci-artifacts/**
+          if-no-files-found: warn
+          retention-days: 14
+
       - name: Upload Android Debug APK
+        if: always()
         uses: actions/upload-artifact@v6
         with:
           name: CopyACGN-Android-debug
           path: androidApp/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 14
