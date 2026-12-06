@@ -2,6 +2,8 @@ package com.copyacgn
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.Direction
+import androidx.test.uiautomator.scrollToElement
+import androidx.test.uiautomator.textAsString
 import androidx.test.uiautomator.uiAutomator
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -55,7 +57,7 @@ class CriticalNavigationSmokeTest {
 
         // Profile is a LazyColumn; scroll to the Network Toolbox action.
         onElement(ELEMENT_TIMEOUT_MS) { isScrollable }
-            .scrollToElement(Direction.DOWN, timeoutMs = ELEMENT_TIMEOUT_MS) {
+            .scrollToElement(Direction.DOWN, ELEMENT_TIMEOUT_MS) {
                 isClickable && textAsString() == OPEN_NETWORK_TOOLBOX_LABEL
             }
             .click()
