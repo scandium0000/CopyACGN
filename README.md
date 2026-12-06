@@ -1,6 +1,6 @@
 <p align="center">
   <img
-    src="docs/copyacgn-icon.png"
+    src="docs/assets/copyacgn-icon.png"
     alt="CopyACGN Logo"
     width="160"
   />
@@ -58,14 +58,19 @@ Development uses a GitHub-first workflow: source changes are managed through Git
 ./gradlew :shared:allTests
 ./gradlew :androidApp:assembleDebug
 ./gradlew :desktopApp:assemble
+```
 
-Current status
+## Current status
 
 - A0 architecture and licensing baseline: documented.
 - A1 KMP/CMP scaffold: generated from a pinned official Kotlin template.
-- Android, shared tests, and Linux desktop build validation: see the first A1 GitHub Actions run.
+- A2 shared domain, provider contracts, deterministic offline fixtures, in-memory repositories, and regression tests: implemented.
+- A3 shared Compose GUI: implemented for home, category, deterministic demo ranking, search, work detail, library, and appearance settings. The GUI uses the A2 repositories rather than hard-coded screen output.
+- The regular CI workflow runs Shared tests, Android Debug APK packaging, and the Desktop build, and uploads `CopyACGN-Android-debug` when all required steps succeed.
+- Library and progress repositories are still in-memory; SQLDelight persistence and migrations are not implemented.
+- Local-novel import, chapter content, manga pages, playback, and the actual readers are not implemented. Catalog access does not imply content or playback capability.
 - iOS and Web remain separate platform validation gates.
 
-Licensing
+## Licensing
 
-Original CopyACGN code and documentation are intended to be released under Apache License 2.0. Third-party code retains its own license and attribution. Copycopy-derived files, if migrated, must retain their applicable MIT notices; see "licenses/Copycopy-MIT.txt".
+Original CopyACGN code and documentation are intended to be released under Apache License 2.0. Third-party code retains its own license and attribution. Copycopy-derived files, if migrated, must retain their applicable MIT notices; see `licenses/Copycopy-MIT.txt`.
