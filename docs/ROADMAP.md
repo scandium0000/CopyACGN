@@ -4,77 +4,55 @@
 
 ## A0 — Engineering baseline
 
-**Status: Documented in this package.**
-- Product charter
-- Platform matrix
-- Architecture boundaries
-- Initial toolchain choice
-- Provider/content-rights admission policy
+**Status: Documented.** Product charter, platform matrix, architecture boundaries, toolchain and provider/content-rights admission policy.
 
 ## A1 — New repository and multiplatform bootstrap
 
-**Status:** KMP/CMP scaffold generation and the first Linux build/test gate are automated in GitHub Actions. Platform validation remains in progress.
+**Status:** KMP/CMP scaffold and Linux build/test gates are in GitHub Actions. Platform validation remains in progress.
 
-Deliverables:
-- Create a new GitHub repository under the product's chosen name.
-- Generate a KMP + CMP project with Android launcher, iOS host, desktop target, and Web target behind a separate validation gate.
-- Pin Gradle Wrapper, Kotlin, CMP, AGP, and Xcode-compatible configuration.
-- Add a minimal shared Compose shell and platform launchers.
-- Add GitHub Actions workflows for common tests and platform build smoke tests.
-- Verify Android build; verify iOS on macOS/Xcode; verify desktop; separately report Web status.
-
-Exit criteria:
-- Clean checkout builds on documented runners.
-- A minimal app opens on Android, iOS, and at least one desktop OS.
-- `commonMain` has no platform SDK dependency.
+Deliverables: pinned Gradle/Kotlin/CMP/AGP toolchain, Android launcher, iOS host, Desktop and separately gated Web targets, shared Compose shell and CI.
 
 ## A2 — Shared domain and data contracts
 
-Deliverables:
-- Content types: manga, light novel, anime.
-- Internal content IDs and provider ID mapping.
-- Work, collection, chapter, volume, season, episode, and progress models.
-- Repository and provider interfaces.
-- Mock provider with fixture data and contract tests.
-- SQLDelight driver and migration spike.
+Content types, internal/provider IDs, work/chapter/volume/progress models, repository/provider contracts, deterministic MockProvider and contract tests. SQLDelight remains a spike.
 
 ## A3 — Shared design system and navigation
 
-Deliverables:
-- Design tokens, theme, typography, spacing, reusable cards and loading/error states.
-- Responsive navigation for phone, tablet, and desktop.
-- Home, search, category, detail, library, settings shells.
-- UI state and accessibility baseline.
+Shared theme and components; home, search, category, detail, library and settings shells; UI state and accessibility baseline.
+
+## C1 — Cloud catalog foundation
+
+**Status:** Shared implementation and offline contract tests are implemented. The third-party adapter is explicitly opt-in and experimental; production default activation still requires ADR-0002 rights/terms review.
+
+- Shared Ktor runtime with HTTPS-only endpoints, bounded failover, cooldowns and business-validated latency.
+- Manga mirror and official API channels without account credentials, device identifiers, insecure TLS or WebView dependencies.
+- Manga/light-novel catalog, search, details, manga chapters and light-novel volume structure.
+- Stable provider-prefixed IDs, fixtures, malformed-response tests and UI generation guards.
+- Runtime selection between deterministic offline fixtures and experimental cloud metadata.
+
+Validation boundary:
+- Automated tests use deterministic fixtures/MockEngine rather than live services.
+- On 2026-12-06, one reviewed manga mirror and the configured novel API returned successful metadata lists with verified TLS and public protocol headers; other nodes were not thereby certified.
+- Browser use may be constrained by CORS and forbidden browser-controlled headers.
+
+## C2/C3/C4 — Planned cloud reading sequence
+
+- C2: manga pages, novel content and shared readers with stable progress anchors.
+- C3: display-only text conversion with mapping and anchor-invariance tests.
+- C4: persistent, streaming, verifiable downloads and offline-first reading.
 
 ## A4 — Manga and light-novel features
 
-Deliverables:
-- Catalog workflows, details, chapter/volume lists.
-- Manga reader with long-image/page modes, zoom, page/scroll progress.
-- Novel reader with typography, themes, inline images, anchors, and progress.
-- Local library and import/export.
+Catalog/detail workflows, readers, progress, local library and import/export. Local TXT remains deferred, not cancelled.
 
 ## A5 — Anime feature
 
-Deliverables:
-- Anime catalog, search, detail, seasons, episodes, favorites and watch history.
-- Shared playback contract.
-- Platform playback adapters, evaluated independently.
-- Provider integration only after rights and API/terms review.
+Catalog, search, detail, seasons/episodes, favorites/history and independently evaluated playback adapters after rights/API review.
 
 ## A6 — Platform hardening
 
-Deliverables:
-- Desktop UX and packaging.
-- iOS background/lifecycle/storage refinements.
-- Accessibility, performance, memory, offline, and migration testing.
-- Web feasibility and gap report; decide whether Web exits preview.
+Desktop packaging, iOS lifecycle/storage, accessibility/performance/offline/migration testing, and Web feasibility gate.
 
 ## A7 — Release engineering
 
-Deliverables:
-- Versioning and release channels.
-- Signing and secrets strategy.
-- CI/CD release workflows.
-- Crash/diagnostic policy that minimizes personal data collection.
-- Platform-specific store and distribution checklists.
+Versioning, release channels, signing/secrets, CI/CD, privacy-minimizing diagnostics and distribution checklists.

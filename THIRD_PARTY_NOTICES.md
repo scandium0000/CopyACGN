@@ -1,6 +1,6 @@
 # Third-party notices and source provenance
 
-## Copycopy (reference project; potential source of selected code reuse)
+## Copycopy (reference project and selected adapted sources)
 
 - Upstream repository: https://github.com/sui1559/Copycopy
 - User fork: https://github.com/scandium0000/Copycopy
@@ -8,9 +8,21 @@
 - Upstream copyright notice: `Copyright (c) 2026 CopyCopy Contributors`
 - Full MIT text: `licenses/Copycopy-MIT.txt`
 
+### C1 adapted sources
+
+- Source: `sui1559/Copycopy` at `cd5e8a0b1c8184055e01b1e72b39af1fa92d2819`, `app/src/main/java/com/purecopy/reader/source/copymanga/CopyMangaParser.kt`.
+  Destination: `shared/src/commonMain/kotlin/com/copyacgn/data/provider/copymanga/CopyMangaJsonParser.kt`.
+  Adaptation: converted to CopyACGN domain models and stable IDs; added strict validation and provider errors; removed Android dependencies and text conversion.
+- Source: the same pinned revision, `core/network/CopyMangaDefaults.kt` and `core/network/NetworkClientManager.kt`.
+  Destination: `data/provider/copymanga/CopyMangaEndpoints.kt` and channel configuration in `data/cloud/CloudNetwork.kt`.
+  Adaptation: retained endpoint/protocol constants needed for development interoperability; removed device identifiers, account tokens, cookies, optional signatures, insecure TLS, Android DNS/proxy code and WebView behavior.
+- `CopyMangaProvider.kt`, `CloudNetwork.kt` and `NodeHealthTracker` are new CopyACGN implementations based on reviewed protocol behavior, not copies of OkHttp/Hilt classes.
+
+The reviewed Copycopy sources remain MIT-licensed; the complete notice is preserved in `licenses/Copycopy-MIT.txt`.
+
 ### Important status
 
-Copycopy is currently a design, behavior, and code-reference project. **No Copycopy source files are included in this bootstrap package.** Before migrating any code, record the exact repository, branch, commit SHA, original file path, license, and modifications in this file or a generated software bill of materials.
+Any additional Copycopy migration must record the exact repository, branch, commit SHA, original file path, license, and modifications in this file or a generated software bill of materials.
 
 ### Known source branches reviewed
 
@@ -32,7 +44,6 @@ Copycopy is currently a design, behavior, and code-reference project. **No Copyc
 The generated KMP scaffold declares its direct dependencies and pinned versions in `gradle/libs.versions.toml` and module build files. The initial set includes Kotlin/Compose Multiplatform, AndroidX Activity and Lifecycle, Compose Navigation and Material components, Kotlin Coroutines, Ktor, kotlinx.serialization, and Coil. These are resolved build dependencies, not copied source files.
 
 Before distributing application binaries, generate and review a complete dependency/license inventory, including transitive dependencies, and add exact versions, SPDX identifiers, and attribution requirements here. No dependency is approved for redistribution solely because it appears in the scaffold.
-
 
 ## Kotlin Multiplatform app template (initial application scaffold)
 
