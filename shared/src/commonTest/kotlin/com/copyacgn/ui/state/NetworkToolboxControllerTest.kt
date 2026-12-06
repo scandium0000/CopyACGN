@@ -30,7 +30,7 @@ class NetworkToolboxControllerTest {
         val probe = HostProbe {
             started.complete(Unit)
             try {
-                awaitCancellation<List<HostProbeResult>>()
+                awaitCancellation()
             } finally {
                 cancelled.complete(Unit)
             }
@@ -67,7 +67,7 @@ class NetworkToolboxControllerTest {
             saveBlock = { _: ProviderNetworkProfile ->
                 started.complete(Unit)
                 try {
-                    awaitCancellation<Unit>()
+                    awaitCancellation()
                 } finally {
                     cancelled.complete(Unit)
                 }
