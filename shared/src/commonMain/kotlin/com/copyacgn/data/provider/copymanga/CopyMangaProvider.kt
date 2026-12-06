@@ -3,6 +3,7 @@ package com.copyacgn.data.provider.copymanga
 import com.copyacgn.data.cloud.CloudChannel
 import com.copyacgn.data.cloud.CloudNetwork
 import com.copyacgn.data.cloud.NodeHealthTracker
+import com.copyacgn.data.provider.BuiltInBranchProvider
 import com.copyacgn.domain.model.*
 import com.copyacgn.domain.provider.*
 import io.ktor.client.HttpClient
@@ -14,12 +15,12 @@ import kotlinx.coroutines.sync.withLock
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
 
-/** Experimental, explicitly activated cloud adapter. No account or credential support. */
+/** Public manga/light-novel metadata adapter. No account or credential support. */
 @OptIn(ExperimentalTime::class)
 class CopyMangaProvider(
     private val client: HttpClient = createDefaultClient(),
     private val clock: () -> Long = { Clock.System.now().toEpochMilliseconds() },
-) : CatalogProvider, SearchProvider, WorkDetailProvider, ContentStructureProvider {
+) : BuiltInBranchProvider, WorkDetailProvider, ContentStructureProvider {
     override val descriptor = ProviderDescriptor(
         id = PROVIDER_ID,
         displayName = "云端漫画与轻小说（实验）",
@@ -136,6 +137,17 @@ class CopyMangaProvider(
     )
     private suspend fun combinedPage(request: PageRequest, loader: suspend (ContentType, Int, Int) -> CopyPage): Page<WorkSummary> = coroutineScope {
         val cursor = parseCompositeCursor(request.cursor)
+        if (request.type == ContentType.ANIME) return@coroutineScope Page(emptyList())
+        if (request.type != null) {
+            val offset = if (request.type == ContentType.MANGA) cursor.mangaOffset else cursor.novelOffset
+            val result = loader(request.type, offset, request.limit)
+            val items = result.items.take(request.limit).distinctBy { it.id }
+            val nextOffset = offset + items.size
+            val nextCursor = if (nextOffset < result.total && items.isNotEmpty()) {
+                if (request.type == ContentType.MANGA) "$nextOffset:${cursor.novelOffset}" else "${cursor.mangaOffset}:$nextOffset"
+            } else null
+            return@coroutineScope Page(items, nextCursor)
+        }
         val mangaDeferred = async { loader(ContentType.MANGA, cursor.mangaOffset, request.limit) }
         val novelDeferred = async { loader(ContentType.LIGHT_NOVEL, cursor.novelOffset, request.limit) }
         val manga = mangaDeferred.await(); val novel = novelDeferred.await()

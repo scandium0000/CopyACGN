@@ -39,7 +39,7 @@ class MockProvider(
     override suspend fun contentStructure(contentId: ContentId): ContentStructure? { failIfConfigured(Operation.STRUCTURE); return worksById[contentId]?.structure }
     private fun <T> List<T>.paginate(request: PageRequest): Page<T> {
         val offset = request.cursor?.let { it.toIntOrNull() ?: throw ProviderException(ProviderException.Reason.INVALID_DATA, "Mock cursor is invalid: $it") } ?: 0
-        if (offset !in 0..size) throw ProviderException(ProviderException.Reason.INVALID_DATA, "Mock cursor is outside the fixture range: $it")
+        if (offset !in 0..size) throw ProviderException(ProviderException.Reason.INVALID_DATA, "Mock cursor is outside the fixture range: $offset")
         val end = minOf(offset + request.limit, size)
         return Page(subList(offset, end), if (end < size) end.toString() else null)
     }
