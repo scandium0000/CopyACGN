@@ -282,7 +282,7 @@ class BangumiProvider(
         )
     }
 
-    private fun validateFinalOrigin(response: HttpResponse, expectedBaseUrl: String) {
+    private suspend fun validateFinalOrigin(response: HttpResponse, expectedBaseUrl: String) {
         val expected = io.ktor.http.Url(expectedBaseUrl)
         val actual = response.call.request.url
         if (actual.protocol.name != "https" ||

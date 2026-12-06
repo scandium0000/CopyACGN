@@ -36,7 +36,7 @@ data class CloudEndpoint(val baseUrl: String) {
         require(parsed.parameters.isEmpty() && parsed.fragment.isEmpty()) {
             "Cloud endpoint must not contain query parameters or fragments."
         }
-        require(parsed.user.isEmpty() && parsed.password.isEmpty()) {
+        require(parsed.user.isNullOrEmpty() && parsed.password.isNullOrEmpty()) {
             "Cloud endpoint must not contain credentials."
         }
     }

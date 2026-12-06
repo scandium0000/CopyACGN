@@ -112,7 +112,7 @@ object ProviderNetworkProfileValidator {
         require(value.startsWith("https://", ignoreCase = true)) { "Only HTTPS endpoints are allowed." }
         val parsed = Url(value)
         require(parsed.protocol.name == "https" && parsed.host.isNotBlank()) { "Endpoint URL is invalid." }
-        require(parsed.user.isEmpty() && parsed.password.isEmpty()) { "Endpoint URL must not contain credentials." }
+        require(parsed.user.isNullOrEmpty() && parsed.password.isNullOrEmpty()) { "Endpoint URL must not contain credentials." }
         require(parsed.encodedPath.isEmpty() || parsed.encodedPath == "/") { "Endpoint must be an origin without a path." }
         require(parsed.parameters.isEmpty() && parsed.fragment.isEmpty()) { "Endpoint must not contain query parameters or fragments." }
         val host = normalizeHost(parsed.host)
