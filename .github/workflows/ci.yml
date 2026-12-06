@@ -86,14 +86,19 @@ jobs:
           api-level: "37.0"
           target: google_apis
           arch: x86_64
-          profile: pixel_7_pro
+          # A lower-resolution AVD reduces SwiftShader software-rendering pressure.
+          profile: pixel_2
+          cores: 2
+          ram-size: 2048M
+          heap-size: 512M
+          emulator-boot-timeout: 600
           disable-animations: true
           # Keep the emulator deterministic in CI and do not restore a stale snapshot.
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
-          # The action executes each script line as a separate shell, so keep this as one
-          # bash invocation; otherwise multi-line if blocks fail and state is lost.
+          # The helper performs boot settling, per-attempt diagnostics and a single
+          # retry only when a confirmed Android SystemUI ANR occurs.
           script: |-
-            bash -lc 'set +e; mkdir -p "$CI_ARTIFACTS"; adb logcat -c || true; adb logcat -v threadtime > "$CI_ARTIFACTS/android-emulator-logcat.txt" 2>&1 & logcat_pid=$!; ./gradlew --no-daemon :androidApp:connectedDebugAndroidTest --stacktrace; test_status=$?; sleep 2; kill "$logcat_pid" 2>/dev/null || true; wait "$logcat_pid" 2>/dev/null || true; adb logcat -b crash -d -v threadtime > "$CI_ARTIFACTS/android-crash-buffer.txt" 2>&1 || true; adb shell dumpsys dropbox --print > "$CI_ARTIFACTS/android-dropbox.txt" 2>&1 || true; adb shell dumpsys activity activities > "$CI_ARTIFACTS/android-activity-state.txt" 2>&1 || true; exit "$test_status"'
+            bash .github/scripts/run-android-smoke-tests.sh
 
       - name: Upload Android instrumentation test results and emulator diagnostics
         if: always()
