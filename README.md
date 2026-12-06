@@ -1,4 +1,22 @@
-# CopyACGN
+<p align="center">
+  <img
+    src="docs/copyacgn-icon.png"
+    alt="CopyACGN Logo"
+    width="160"
+  />
+</p>
+
+<h1 align="center">CopyACGN</h1>
+
+<p align="center">
+  A unified cross-platform home for Manga, Light Novels, and Anime.
+</p>
+
+<p align="center">
+  <strong>Read · Discover · Explore</strong>
+</p>
+
+---
 
 CopyACGN is a Kotlin Multiplatform application for manga reading, light-novel reading, and anime discovery/playback across Android, iOS, desktop, and (as a separately gated target) Web.
 
@@ -40,15 +58,14 @@ Development uses a GitHub-first workflow: source changes are managed through Git
 ./gradlew :shared:allTests
 ./gradlew :androidApp:assembleDebug
 ./gradlew :desktopApp:assemble
-```
 
-## Current status
+Current status
 
 - A0 architecture and licensing baseline: documented.
 - A1 KMP/CMP scaffold: generated from a pinned official Kotlin template.
 - Android, shared tests, and Linux desktop build validation: see the first A1 GitHub Actions run.
 - iOS and Web remain separate platform validation gates.
 
-## Licensing
+Licensing
 
-Original CopyACGN code and documentation are intended to be released under Apache License 2.0. Third-party code retains its own license and attribution. Copycopy-derived files, if migrated, must retain their applicable MIT notices; see `licenses/Copycopy-MIT.txt`.
+Original CopyACGN code and documentation are intended to be released under Apache License 2.0. Third-party code retains its own license and attribution. Copycopy-derived files, if migrated, must retain their applicable MIT notices; see "licenses/Copycopy-MIT.txt".
