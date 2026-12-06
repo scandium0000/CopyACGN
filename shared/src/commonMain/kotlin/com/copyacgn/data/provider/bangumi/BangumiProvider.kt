@@ -371,7 +371,6 @@ class BangumiProvider(
     companion object {
         val PROVIDER_ID = ProviderId("bangumi")
         const val USER_AGENT = "CopyACGN/0.1 (https://github.com/scandium0000/CopyACGN)"
-        private const val BANGUMI_ANIME_TYPE = 2
         private const val FILTER_SAMPLE_LIMIT = 100
         private const val MAX_FILTER_OPTIONS = 80
         private const val MAX_SELECTED_TAGS = 12

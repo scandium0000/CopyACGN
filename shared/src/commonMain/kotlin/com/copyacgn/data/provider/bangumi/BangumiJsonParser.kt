@@ -22,6 +22,8 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
+internal const val BANGUMI_ANIME_TYPE = 2
+
 internal data class BangumiTagOptions(
     val tags: Map<String, Int>,
     val metaTags: Set<String>,
