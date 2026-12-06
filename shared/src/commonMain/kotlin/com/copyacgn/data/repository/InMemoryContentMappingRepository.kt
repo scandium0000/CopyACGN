@@ -31,12 +31,7 @@ class InMemoryContentMappingRepository : ContentMappingRepository {
             require(existing == null || existing.contentId == mapping.contentId) {
                 "An external content key cannot be linked to multiple internal IDs."
             }
-            if (mapping.isPrimary) {
-                val demoted = mappings.values
-                    .filter { it.contentId == mapping.contentId && it.externalKey != mapping.externalKey }
-                    .map { it.copy(isPrimary = false) }
-                demoted.forEach { mappings[it.externalKey] = it }
-            }
+            if (mapping.isPrimary) demoteOtherPrimaryMappings(mapping.contentId, mapping.externalKey)
             mappings[mapping.externalKey] = mapping
         }
     }
@@ -47,7 +42,18 @@ class InMemoryContentMappingRepository : ContentMappingRepository {
     ): ContentId = mutex.withLock {
         mappings[externalKey]?.contentId?.let { return@withLock it }
         val contentId = contentIdFactory()
+        demoteOtherPrimaryMappings(contentId, externalKey)
         mappings[externalKey] = ExternalIdMapping(contentId, externalKey, isPrimary = true)
         contentId
+    }
+
+    private fun demoteOtherPrimaryMappings(
+        contentId: ContentId,
+        keepExternalKey: ExternalContentKey,
+    ) {
+        val demoted = mappings.values
+            .filter { it.contentId == contentId && it.externalKey != keepExternalKey && it.isPrimary }
+            .map { it.copy(isPrimary = false) }
+        demoted.forEach { mappings[it.externalKey] = it }
     }
 }

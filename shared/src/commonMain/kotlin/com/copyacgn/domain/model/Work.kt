@@ -28,6 +28,12 @@ data class WorkSummary(
     val title: String,
     val authors: List<String> = emptyList(),
     val coverUrl: String? = null,
+    /** Public release date in the Provider's original date format, when available. */
+    val releaseDate: String? = null,
+    /** Public platform/broadcast medium, when supplied by the Provider. */
+    val platform: String? = null,
+    val score: Double? = null,
+    val rank: Int? = null,
 ) {
     init {
         require(title.isNotBlank()) { "Work title must not be blank." }
@@ -41,6 +47,7 @@ data class WorkDetail(
     val tags: List<String> = emptyList(),
     val status: WorkStatus = WorkStatus.UNKNOWN,
     val structure: ContentStructure,
+    val credits: List<WorkCredit> = emptyList(),
 ) {
     init {
         val matches = when (summary.type) {
@@ -51,6 +58,14 @@ data class WorkDetail(
         require(matches) { "Content structure must match the work type." }
     }
 }
+
+@Serializable
+data class WorkCredit(
+    val name: String,
+    val relation: String,
+    val careers: List<String> = emptyList(),
+    val personType: String? = null,
+)
 
 @Serializable
 data class ContentCollection(

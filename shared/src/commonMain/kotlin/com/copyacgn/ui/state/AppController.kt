@@ -96,6 +96,7 @@ class AppController(
         invalidateContentRequests()
         _state.update { it.copy(
             destination = AppDestination.Main, selectedTab = AppTab.HOME, catalog = emptyList(), detail = null,
+            selectedType = it.selectedType?.takeIf { selectedType -> selectedType in descriptor.supportedTypes },
             query = "", searchResults = emptyList(), hasSearched = false, isCatalogLoading = false,
             isSearching = false, isDetailLoading = false, errorMessage = null, currentProviderId = descriptor.id,
             providerDisplayName = descriptor.displayName, providerCapabilities = descriptor.capabilities,
@@ -108,6 +109,25 @@ class AppController(
         _state.update { it.copy(selectedType = type) }
         if (_state.value.destination == AppDestination.Search && _state.value.query.isNotBlank()) submitSearch()
     }
+
+    /** Creates a search controller bound to the currently selected Provider. */
+    fun newSearchController(searchScope: CoroutineScope): SearchController = SearchController(
+        scope = searchScope,
+        catalogRepository = catalogRepository,
+        currentProviderId = { _state.value.currentProviderId },
+        supportedTypes = { _state.value.providerSupportedTypes },
+        initialSelectedType = { _state.value.selectedType },
+    )
+
+    /** Creates an independent category controller bound to the currently selected Provider. */
+    fun newCategoryController(categoryScope: CoroutineScope): CategoryController = CategoryController(
+        scope = categoryScope,
+        catalogRepository = catalogRepository,
+        currentProviderId = { _state.value.currentProviderId },
+        supportedTypes = { _state.value.providerSupportedTypes },
+        initialSelectedType = { _state.value.selectedType },
+    )
+
     fun openSearch() { _state.update { it.copy(destination = AppDestination.Search, errorMessage = null) } }
     fun updateQuery(query: String) {
         searchJob?.cancel(); searchGeneration++
@@ -176,6 +196,7 @@ class AppController(
             ProviderException.Reason.UNAVAILABLE -> "云端暂不可用，请稍后重试或切换数据源。"
             ProviderException.Reason.RATE_LIMITED -> "请求过于频繁，请稍后重试。"
             ProviderException.Reason.UNAUTHORIZED -> "该内容需要授权；当前适配器不会索取账户凭据。"
+            ProviderException.Reason.FORBIDDEN -> "数据源拒绝访问当前请求。"
         }
         return message?.takeIf { it.isNotBlank() } ?: "操作失败，请重试。"
     }

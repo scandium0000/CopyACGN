@@ -27,6 +27,31 @@ import kotlin.test.assertTrue
 
 class BuiltInProviderTest {
     @Test
+    fun catalogKeepsSuccessfulBranchWhenOtherBranchFails() = runTest {
+        val copyEngine = MockEngine { request ->
+            val body = when (request.url.encodedPath) {
+                "/api/v3/comics" -> CopyMangaFixtures.mangaPage()
+                "/api/v3/books" -> CopyMangaFixtures.novelPage()
+                else -> error("Unexpected CopyManga test path: ${request.url.encodedPath}")
+            }
+            respond(body, headers = headersOf(HttpHeaders.ContentType, "application/json"))
+        }
+        val animeEngine = MockEngine { error("Simulated anime source outage") }
+        val provider = BuiltInProvider(
+            copyProvider = CopyMangaProvider(HttpClient(copyEngine)) { 1_000L },
+            animeProvider = YinghuaProvider(HttpClient(animeEngine)) { 1_000L },
+        )
+
+        val page = provider.catalog(PageRequest(limit = 2))
+
+        assertTrue(page.items.isNotEmpty())
+        assertTrue(page.items.none { it.type == ContentType.ANIME })
+        assertNotNull(page.nextCursor)
+        assertTrue(page.nextCursor!!.contains("a="))
+        provider.close()
+    }
+
+    @Test
     fun combinedCatalogInterleavesBranchesAndResumesBothCursors() = runTest {
         val copyRequests = mutableListOf<String>()
         val animeRequests = mutableListOf<String>()

@@ -22,16 +22,17 @@ import kotlin.test.assertTrue
 
 class YinghuaProviderTest {
     @Test
-    fun catalogSearchAndDetailUseOnlyPublicHtmlMetadata() = runTest {
+    fun catalogDoesNotInventClientSidePaginationAndSearchUsesPublicHtml() = runTest {
         var now = 0L
         val requests = mutableListOf<String>()
         val engine = MockEngine { request ->
-            requests += request.url.encodedPath.trimEnd('/').ifEmpty { "/" }
+            val path = request.url.encodedPath.trimEnd('/').ifEmpty { "/" }
+            requests += path
             assertEquals("yinghuadongman.org.cn", request.url.host)
             assertEquals("text/html,application/xhtml+xml", request.headers[HttpHeaders.Accept])
             assertNull(request.headers[HttpHeaders.Authorization])
             assertNull(request.headers[HttpHeaders.Cookie])
-            val body = when (request.url.encodedPath.trimEnd('/').ifEmpty { "/" }) {
+            val body = when (path) {
                 "/" -> YinghuaFixtures.catalog
                 "/u" -> if (request.url.parameters["wd"] == "无结果") {
                     YinghuaFixtures.emptySearch
@@ -48,15 +49,17 @@ class YinghuaProviderTest {
 
         assertEquals(setOf(ContentType.ANIME), provider.descriptor.supportedTypes)
         assertFalse(ProviderCapability.PLAYBACK in provider.descriptor.capabilities)
-        val first = provider.catalog(PageRequest(limit = 2))
-        assertEquals(listOf("yinghua:anime:71106", "yinghua:anime:64368"), first.items.map { it.id.value })
-        assertEquals("2", first.nextCursor)
-        val second = provider.catalog(PageRequest(limit = 2, cursor = first.nextCursor))
-        assertEquals(listOf("yinghua:anime:70000"), second.items.map { it.id.value })
-        assertNull(second.nextCursor)
+        val catalog = provider.catalog(PageRequest(limit = 2))
+        assertEquals(listOf("yinghua:anime:71106", "yinghua:anime:64368"), catalog.items.map { it.id.value })
+        assertNull(catalog.nextCursor)
+        val paginationError = assertFailsWith<ProviderException> {
+            provider.catalog(PageRequest(limit = 2, cursor = "2"))
+        }
+        assertEquals(ProviderException.Reason.UNSUPPORTED_CAPABILITY, paginationError.reason)
 
         val search = provider.search(" 柯南 ", PageRequest(type = ContentType.ANIME))
         assertEquals(listOf("yinghua:anime:64368"), search.items.map { it.id.value })
+        assertNull(search.nextCursor)
         assertTrue(provider.search("无结果").items.isEmpty())
 
         val detail = provider.workDetail(ContentId("yinghua:anime:71106"))
@@ -65,7 +68,7 @@ class YinghuaProviderTest {
         assertEquals(listOf(1, 2), structure.seasons.map { it.number })
         assertEquals(listOf("yinghua:71106:1:1", "yinghua:71106:1:2", "yinghua:71106:2:1"), structure.episodes.map { it.id.value })
         assertEquals(structure, provider.contentStructure(detail.summary.id))
-        assertEquals(listOf("/", "/", "/u", "/u", "/p/71106", "/p/71106"), requests)
+        assertEquals(listOf("/", "/u", "/u", "/p/71106", "/p/71106"), requests)
         provider.close()
     }
 
@@ -77,7 +80,7 @@ class YinghuaProviderTest {
         assertTrue(provider.search("柯南", PageRequest(type = ContentType.LIGHT_NOVEL)).items.isEmpty())
         assertTrue(provider.search("   ").items.isEmpty())
         val cursorError = assertFailsWith<ProviderException> { provider.catalog(PageRequest(cursor = "broken")) }
-        assertEquals(ProviderException.Reason.INVALID_DATA, cursorError.reason)
+        assertEquals(ProviderException.Reason.UNSUPPORTED_CAPABILITY, cursorError.reason)
         val idError = assertFailsWith<ProviderException> { provider.workDetail(ContentId("copymanga:manga:other")) }
         assertEquals(ProviderException.Reason.NOT_FOUND, idError.reason)
         assertEquals(0, requestCount)

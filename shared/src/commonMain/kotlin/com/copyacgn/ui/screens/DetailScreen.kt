@@ -135,6 +135,19 @@ private fun DetailContent(
                         text = detail.status.displayName(),
                         style = MaterialTheme.typography.bodyMedium,
                     )
+                    val metadata = listOfNotNull(
+                        work.releaseDate?.let { "日期：$it" },
+                        work.platform?.let { "平台：$it" },
+                        work.score?.let { "评分：$it" },
+                        work.rank?.let { "排名：#$it" },
+                    )
+                    if (metadata.isNotEmpty()) {
+                        Text(
+                            metadata.joinToString(" · "),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }
@@ -167,6 +180,21 @@ private fun DetailContent(
                         ) {
                             Text(tag, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
                         }
+                    }
+                }
+            }
+        }
+        if (detail.credits.isNotEmpty()) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("制作与相关人员", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    detail.credits.forEach { credit ->
+                        val subtitle = listOfNotNull(
+                            credit.relation.takeIf { it.isNotBlank() },
+                            credit.careers.takeIf { it.isNotEmpty() }?.joinToString(" / "),
+                            credit.personType,
+                        ).joinToString(" · ")
+                        Text(credit.name + if (subtitle.isBlank()) "" else " · $subtitle")
                     }
                 }
             }

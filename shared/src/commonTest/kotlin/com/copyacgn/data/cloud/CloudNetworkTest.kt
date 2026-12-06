@@ -82,5 +82,52 @@ class CloudNetworkTest {
         now += 2_001; health.markSuccess(first, 100)
         assertEquals(second, health.orderedEndpoints(channel).first())
     }
+
+    @Test fun oversizedResponseIsRejectedBeforeParserRuns() = runTest {
+        val oversizedBody = buildString { repeat(4_000_001) { append('x') } }
+        val engine = MockEngine {
+            respond(oversizedBody, headers = jsonHeaders)
+        }
+        val network = CloudNetwork(HttpClient(engine), NodeHealthTracker({ 0L })) { 0L }
+        var parserCalled = false
+        val error = assertFailsWith<ProviderException> {
+            network.getJson(CloudChannel("bounded", listOf(first)), "/data") {
+                parserCalled = true
+                it
+            }
+        }
+        assertEquals(ProviderException.Reason.INVALID_DATA, error.reason)
+        assertFalse(parserCalled)
+    }
+
+
+    @Test fun clientErrorDoesNotFanOutToOtherNodes() = runTest {
+        var requestCount = 0
+        val engine = MockEngine {
+            requestCount++
+            respond("invalid request", status = HttpStatusCode.BadRequest, headers = jsonHeaders)
+        }
+        val network = CloudNetwork(HttpClient(engine), NodeHealthTracker({ 0L })) { 0L }
+        val error = assertFailsWith<ProviderException> { network.getJson(channel, "/data") { it } }
+        assertEquals(ProviderException.Reason.INVALID_DATA, error.reason)
+        assertFalse(error.allowEndpointFailover)
+        assertEquals(1, requestCount)
+    }
+
+    @Test fun serverErrorCanFailOverToAnAllowedEndpoint() = runTest {
+        val requestedHosts = mutableListOf<String>()
+        val engine = MockEngine { request ->
+            requestedHosts += request.url.host
+            if (request.url.host == "first.test") {
+                respond("upstream failure", status = HttpStatusCode.ServiceUnavailable, headers = jsonHeaders)
+            } else {
+                respond("ok", headers = jsonHeaders)
+            }
+        }
+        val network = CloudNetwork(HttpClient(engine), NodeHealthTracker({ 0L })) { 0L }
+        val body = network.getJson(channel, "/data") { it }
+        assertEquals("ok", body)
+        assertEquals(listOf("first.test", "second.test"), requestedHosts)
+    }
     private val jsonHeaders = headersOf(HttpHeaders.ContentType, "application/json")
 }

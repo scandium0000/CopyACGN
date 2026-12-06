@@ -47,20 +47,22 @@ class YinghuaProvider(
 
     override suspend fun catalog(request: PageRequest): Page<WorkSummary> {
         if (request.type != null && request.type != ContentType.ANIME) return Page(emptyList())
-        val offset = parseOffset(request.cursor)
+        requireFirstPage(request.cursor)
         val all = get("/", parser = { YinghuaHtmlParser.parseSummaries(it) })
-        return all.page(offset, request.limit)
+        // The current public page exposes no verified pagination contract. Return the
+        // page exactly as received rather than inventing client-side cursor pagination.
+        return Page(all.distinctBy { it.id }.take(request.limit), nextCursor = null)
     }
 
     override suspend fun search(query: String, request: PageRequest): Page<WorkSummary> {
         if (request.type != null && request.type != ContentType.ANIME) return Page(emptyList())
         val keyword = query.trim()
         if (keyword.isEmpty()) return Page(emptyList())
-        val offset = parseOffset(request.cursor)
+        requireFirstPage(request.cursor)
         val all = get("/u/", mapOf("wd" to keyword)) {
             YinghuaHtmlParser.parseSummaries(it, allowEmpty = true)
         }
-        return all.page(offset, request.limit)
+        return Page(all.distinctBy { it.id }.take(request.limit), nextCursor = null)
     }
 
     override suspend fun workDetail(contentId: ContentId): WorkDetail {
@@ -83,20 +85,14 @@ class YinghuaProvider(
         network.getHtml(YinghuaEndpoints.channel, path, parameters, parser)
     }
 
-    private fun parseOffset(raw: String?): Int {
-        if (raw == null) return 0
-        val offset = raw.toIntOrNull()
-        if (offset == null || offset < 0) {
-            throw ProviderException(ProviderException.Reason.INVALID_DATA, "樱花动漫分页游标无效。")
+    private fun requireFirstPage(cursor: String?) {
+        if (cursor != null) {
+            throw ProviderException(
+                ProviderException.Reason.UNSUPPORTED_CAPABILITY,
+                "当前樱花网页适配器尚未验证服务端分页，暂不支持加载下一页。",
+                allowEndpointFailover = false,
+            )
         }
-        return offset
-    }
-
-    private fun List<WorkSummary>.page(offset: Int, limit: Int): Page<WorkSummary> {
-        if (offset > size) throw ProviderException(ProviderException.Reason.INVALID_DATA, "樱花动漫分页游标超出当前结果范围。")
-        val items = drop(offset).take(limit)
-        val next = offset + items.size
-        return Page(items, if (next < size && items.isNotEmpty()) next.toString() else null)
     }
 
     private fun parseContentId(contentId: ContentId): String {
@@ -113,6 +109,7 @@ class YinghuaProvider(
         val PROVIDER_ID = ProviderId("yinghua")
         private const val MIN_REQUEST_INTERVAL_MS = 800L
         private fun createDefaultClient() = HttpClient {
+            followRedirects = false
             install(HttpTimeout) {
                 requestTimeoutMillis = 12_000
                 connectTimeoutMillis = 5_000

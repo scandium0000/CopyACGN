@@ -67,4 +67,18 @@ class ContentMappingRepositoryTest {
         assertEquals(1, mappings.count { it.isPrimary })
         assertEquals(secondKey, mappings.first().externalKey)
     }
+
+    @Test
+    fun resolveOrCreateAlsoKeepsOnlyOnePrimaryMapping() = runTest {
+        val contentId = ContentId("merged-work")
+        val secondKey = externalKey.copy(providerId = ProviderId("second"))
+        repository.link(ExternalIdMapping(contentId, externalKey, isPrimary = true))
+
+        val resolved = repository.resolveOrCreate(secondKey) { contentId }
+
+        val mappings = repository.findMappings(contentId)
+        assertEquals(contentId, resolved)
+        assertEquals(1, mappings.count { it.isPrimary })
+        assertEquals(secondKey, mappings.first { it.isPrimary }.externalKey)
+    }
 }

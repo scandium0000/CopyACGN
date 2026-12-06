@@ -1,0 +1,156 @@
+package com.copyacgn.ui
+
+import com.copyacgn.data.provider.MockProvider
+import com.copyacgn.data.repository.ProviderCatalogRepository
+import com.copyacgn.domain.model.ContentType
+import com.copyacgn.domain.model.ContentId
+import com.copyacgn.domain.model.ProviderId
+import com.copyacgn.domain.model.WorkSummary
+import com.copyacgn.domain.provider.CatalogFilter
+import com.copyacgn.domain.provider.FilterDimension
+import com.copyacgn.domain.provider.FilterGroup
+import com.copyacgn.domain.provider.FilterOption
+import com.copyacgn.domain.provider.FilterOptionsProvider
+import com.copyacgn.domain.provider.FilterSelectionMode
+import com.copyacgn.domain.provider.FilterTarget
+import com.copyacgn.domain.provider.Page
+import com.copyacgn.domain.provider.PageRequest
+import com.copyacgn.domain.provider.Provider
+import com.copyacgn.domain.provider.ProviderCapability
+import com.copyacgn.domain.provider.ProviderDescriptor
+import com.copyacgn.domain.provider.ProviderFilterOptions
+import com.copyacgn.domain.provider.SearchProvider
+import com.copyacgn.domain.provider.ProviderRegistry
+import com.copyacgn.ui.state.SearchController
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class SearchControllerTest {
+    @Test
+    fun openingSearchDoesNotIssueARequest() = runTest {
+        val provider = MockProvider()
+        val controller = SearchController(
+            scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+            catalogRepository = ProviderCatalogRepository(ProviderRegistry(listOf(provider))),
+            currentProviderId = { provider.descriptor.id },
+            supportedTypes = { provider.descriptor.supportedTypes },
+            initialSelectedType = { null },
+        )
+
+        controller.beginSession()
+        advanceUntilIdle()
+
+        assertFalse(controller.state.value.hasSearched)
+        assertFalse(controller.state.value.isLoading)
+        assertTrue(controller.state.value.results.isEmpty())
+        assertTrue(controller.state.value.errorMessage == null)
+    }
+
+    @Test
+    fun searchLoadsResultsAndTypeChangeIsApplied() = runTest {
+        val provider = MockProvider()
+        val controller = SearchController(
+            scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+            catalogRepository = ProviderCatalogRepository(ProviderRegistry(listOf(provider))),
+            currentProviderId = { provider.descriptor.id },
+            supportedTypes = { provider.descriptor.supportedTypes },
+            initialSelectedType = { null },
+        )
+
+        controller.beginSession()
+        controller.updateQuery("mystery")
+        controller.submitSearch()
+        advanceUntilIdle()
+
+        assertTrue(controller.state.value.hasSearched)
+        assertFalse(controller.state.value.isLoading)
+        assertEquals("Moonlit Index", controller.state.value.results.single().title)
+
+        controller.selectType(ContentType.LIGHT_NOVEL)
+        advanceUntilIdle()
+        assertTrue(controller.state.value.results.all { it.type == ContentType.LIGHT_NOVEL })
+    }
+
+    @Test
+    fun endingSessionCancelsAndClearsSearchState() = runTest {
+        val provider = MockProvider()
+        val controller = SearchController(
+            scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+            catalogRepository = ProviderCatalogRepository(ProviderRegistry(listOf(provider))),
+            currentProviderId = { provider.descriptor.id },
+            supportedTypes = { provider.descriptor.supportedTypes },
+            initialSelectedType = { null },
+        )
+
+        controller.beginSession()
+        controller.updateQuery("mystery")
+        controller.submitSearch()
+        advanceUntilIdle()
+        controller.endSession()
+
+        assertEquals("", controller.state.value.query)
+        assertTrue(controller.state.value.results.isEmpty())
+        assertFalse(controller.state.value.hasSearched)
+    }
+    @Test
+    fun changedSearchFiltersCannotAppendUsingTheOldCursor() = runTest {
+        val requests = mutableListOf<PageRequest>()
+        val providerId = ProviderId("search-filter-test")
+        val provider = object : SearchProvider, FilterOptionsProvider {
+            override val descriptor = ProviderDescriptor(
+                providerId,
+                "Search filter test",
+                setOf(ProviderCapability.SEARCH, ProviderCapability.FILTER_OPTIONS),
+                setOf(ContentType.ANIME),
+            )
+            override suspend fun filterOptions(contentType: ContentType) = ProviderFilterOptions(
+                providerId,
+                contentType,
+                listOf(FilterGroup(FilterDimension.GENRE, "标签", FilterSelectionMode.MULTI, listOf(FilterOption("x", "X")))),
+                setOf(FilterTarget.SEARCH),
+            )
+            override suspend fun search(query: String, request: PageRequest): Page<WorkSummary> {
+                requests += request
+                return Page(
+                    listOf(WorkSummary(ContentId("search-filter-test:anime:${requests.size}"), ContentType.ANIME, title = "Result ${requests.size}")),
+                    nextCursor = "next-${requests.size}",
+                )
+            }
+        }
+        val controller = SearchController(
+            scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+            catalogRepository = ProviderCatalogRepository(ProviderRegistry(listOf(provider))),
+            currentProviderId = { providerId },
+            supportedTypes = { provider.descriptor.supportedTypes },
+            initialSelectedType = { ContentType.ANIME },
+        )
+
+        controller.beginSession()
+        controller.updateQuery("anime")
+        controller.submitSearch()
+        advanceUntilIdle()
+        assertEquals(1, requests.size)
+
+        controller.toggleFilter(FilterDimension.GENRE, "x")
+        assertTrue(controller.state.value.hasUnappliedFilters)
+        controller.loadMore()
+        advanceUntilIdle()
+        assertEquals(1, requests.size, "Load-more must not mix a new filter with the old cursor.")
+
+        controller.applyFilters()
+        advanceUntilIdle()
+        assertEquals(2, requests.size)
+        assertEquals(null, requests.last().cursor, "Applying filters must start a fresh result set.")
+        assertEquals(setOf("x"), requests.last().filters.values(FilterDimension.GENRE))
+        assertFalse(controller.state.value.hasUnappliedFilters)
+    }
+
+}

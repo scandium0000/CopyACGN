@@ -1,5 +1,6 @@
 package com.copyacgn.data.provider.copymanga
 
+import kotlinx.coroutines.CancellationException
 import com.copyacgn.data.cloud.CloudChannel
 import com.copyacgn.data.cloud.CloudNetwork
 import com.copyacgn.data.cloud.NodeHealthTracker
@@ -20,13 +21,14 @@ import kotlin.time.ExperimentalTime
 class CopyMangaProvider(
     private val client: HttpClient = createDefaultClient(),
     private val clock: () -> Long = { Clock.System.now().toEpochMilliseconds() },
-) : BuiltInBranchProvider, WorkDetailProvider, ContentStructureProvider {
+) : BuiltInBranchProvider, WorkDetailProvider, ContentStructureProvider, FilterOptionsProvider {
     override val descriptor = ProviderDescriptor(
         id = PROVIDER_ID,
         displayName = "云端漫画与轻小说（实验）",
         capabilities = setOf(
             ProviderCapability.CATALOG, ProviderCapability.SEARCH,
             ProviderCapability.WORK_DETAIL, ProviderCapability.CONTENT_STRUCTURE,
+            ProviderCapability.FILTER_OPTIONS,
         ),
         supportedTypes = setOf(ContentType.MANGA, ContentType.LIGHT_NOVEL),
     )
@@ -35,15 +37,19 @@ class CopyMangaProvider(
     private val detailCacheMutex = Mutex()
     private val detailCache = mutableMapOf<ContentId, CacheEntry>()
     override suspend fun catalog(request: PageRequest): Page<WorkSummary> = combinedPage(request) { type, offset, limit ->
+        val filters = filterParameters(request.filters, type)
         when (type) {
-            ContentType.MANGA -> fetchMangaPage("/api/v3/comics", mapOf("free_type" to "1", "ordering" to "-popular"), null, offset, limit)
-            ContentType.LIGHT_NOVEL -> fetchNovelPage("/api/v3/books", mapOf("ordering" to "-popular"), offset, limit)
+            ContentType.MANGA -> fetchMangaPage("/api/v3/comics", mapOf("free_type" to "1", "ordering" to "-popular") + filters, null, offset, limit)
+            ContentType.LIGHT_NOVEL -> fetchNovelPage("/api/v3/books", mapOf("ordering" to "-popular") + filters, offset, limit)
             ContentType.ANIME -> error("Anime is not supported by this provider.")
         }
     }
     override suspend fun search(query: String, request: PageRequest): Page<WorkSummary> {
         val keyword = query.trim()
         if (keyword.isEmpty()) return Page(emptyList())
+        if (!request.filters.isEmpty()) {
+            throw ProviderException(ProviderException.Reason.UNSUPPORTED_CAPABILITY, "CopyManga 搜索端点未声明动态筛选能力；请在分类目录中筛选。")
+        }
         return combinedPage(request) { type, offset, limit ->
             when (type) {
                 ContentType.MANGA -> fetchMangaPage("/api/v3/search/comic", mapOf("q" to keyword, "free_type" to "1", "_update" to "true"), null, offset, limit)
@@ -66,6 +72,33 @@ class CopyMangaProvider(
         return detail
     }
     override suspend fun contentStructure(contentId: ContentId): ContentStructure = workDetail(contentId).structure
+
+    override suspend fun filterOptions(contentType: ContentType): ProviderFilterOptions = when (contentType) {
+        ContentType.MANGA -> {
+            try {
+                val response = apiGet("/api/v3/h5/filter/comic/tags", mapOf("type" to "1"))
+                CopyMangaFilterParser.parseMangaFilterOptions(response, PROVIDER_ID)
+            } catch (failure: ProviderException) {
+                val canUseFallback = failure.reason == ProviderException.Reason.NOT_FOUND ||
+                    (failure.allowEndpointFailover && failure.reason in setOf(ProviderException.Reason.UNAVAILABLE, ProviderException.Reason.INVALID_DATA))
+                if (!canUseFallback) throw failure
+                val fallback = getMangaWithApiFallback(
+                    "/api/v3/theme/comic/count",
+                    mapOf("free_type" to "1", "limit" to "500", "offset" to "0"),
+                )
+                CopyMangaFilterParser.parseMangaThemeCountOptions(fallback, PROVIDER_ID)
+            }
+        }
+        ContentType.LIGHT_NOVEL -> {
+            val response = apiGet(
+                "/api/v3/theme/book/count",
+                mapOf("free_type" to "1", "limit" to "500", "offset" to "0"),
+            )
+            CopyMangaFilterParser.parseNovelFilterOptions(response, PROVIDER_ID)
+        }
+        ContentType.ANIME -> ProviderFilterOptions(PROVIDER_ID, contentType, emptyList())
+    }
+
     fun close() { client.close() }
     private suspend fun loadDetail(contentId: ContentId): WorkDetail {
         val reference = parseContentId(contentId)
@@ -135,7 +168,52 @@ class CopyMangaProvider(
     private suspend fun apiGet(path: String, parameters: Map<String, String> = emptyMap()) = network.getJson(
         CopyMangaEndpoints.apiChannel, path, if ("platform" in parameters) parameters else parameters + ("platform" to "3"), CopyMangaJsonParser::unwrapResults,
     )
+
+    private fun filterParameters(filter: CatalogFilter, type: ContentType): Map<String, String> {
+        if (filter.providerId != null && filter.providerId != PROVIDER_ID) {
+            throw ProviderException(ProviderException.Reason.INVALID_DATA, "筛选项不属于 CopyManga Provider。")
+        }
+        if (filter.contentType != null && filter.contentType != type) {
+            throw ProviderException(ProviderException.Reason.INVALID_DATA, "筛选项与当前内容类型不匹配。")
+        }
+        if (filter.selected.keys.any { it !in setOf(FilterDimension.GENRE, FilterDimension.REGION, FilterDimension.STATUS, FilterDimension.SORT) }) {
+            throw ProviderException(ProviderException.Reason.UNSUPPORTED_CAPABILITY, "CopyManga 不支持该筛选维度。")
+        }
+        fun single(dimension: FilterDimension): String? {
+            val values = filter.values(dimension)
+            if (values.size > 1) throw ProviderException(ProviderException.Reason.INVALID_DATA, "该筛选维度只允许选择一个值。")
+            return values.firstOrNull()
+        }
+        val genre = single(FilterDimension.GENRE)
+        val region = single(FilterDimension.REGION)
+        val status = single(FilterDimension.STATUS)
+        val sort = single(FilterDimension.SORT)
+        if (region != null && status != null) {
+            throw ProviderException(ProviderException.Reason.INVALID_DATA, "地区与状态共用源站筛选参数，请只选择其中一项。")
+        }
+        val orderingValues = if (type == ContentType.MANGA) setOf("-popular", "-datetime_updated", "popular")
+            else setOf("-popular", "-datetime_updated")
+        if (sort != null && sort !in orderingValues) {
+            throw ProviderException(ProviderException.Reason.INVALID_DATA, "排序值不属于当前 CopyManga 内容类型。")
+        }
+        if (type == ContentType.LIGHT_NOVEL && (region != null || status != null)) {
+            throw ProviderException(ProviderException.Reason.UNSUPPORTED_CAPABILITY, "轻小说数据源未声明地区或状态筛选。")
+        }
+        val top = status ?: region
+        if (type == ContentType.MANGA && top != null && top !in setOf("finish", "korea", "west")) {
+            throw ProviderException(ProviderException.Reason.INVALID_DATA, "漫画地区／状态筛选值无效。")
+        }
+        return buildMap {
+            if (!genre.isNullOrBlank()) put("theme", genre)
+            if (!top.isNullOrBlank()) put("top", top)
+            if (!sort.isNullOrBlank()) put("ordering", sort)
+        }
+    }
+
     private suspend fun combinedPage(request: PageRequest, loader: suspend (ContentType, Int, Int) -> CopyPage): Page<WorkSummary> = coroutineScope {
+        if (request.type == null && !request.filters.isEmpty()) {
+            throw ProviderException(ProviderException.Reason.UNSUPPORTED_CAPABILITY, "请先选择漫画或轻小说，再应用该 Provider 的题材筛选。")
+        }
         val cursor = parseCompositeCursor(request.cursor)
         if (request.type == ContentType.ANIME) return@coroutineScope Page(emptyList())
         if (request.type != null) {
@@ -148,16 +226,43 @@ class CopyMangaProvider(
             } else null
             return@coroutineScope Page(items, nextCursor)
         }
-        val mangaDeferred = async { loader(ContentType.MANGA, cursor.mangaOffset, request.limit) }
-        val novelDeferred = async { loader(ContentType.LIGHT_NOVEL, cursor.novelOffset, request.limit) }
-        val manga = mangaDeferred.await(); val novel = novelDeferred.await()
-        val items = mutableListOf<WorkSummary>(); var mangaConsumed = 0; var novelConsumed = 0
-        while (items.size < request.limit && (mangaConsumed < manga.items.size || novelConsumed < novel.items.size)) {
-            if (mangaConsumed < manga.items.size && items.size < request.limit) items += manga.items[mangaConsumed++]
-            if (novelConsumed < novel.items.size && items.size < request.limit) items += novel.items[novelConsumed++]
+        val mangaDeferred = async { safeBranchLoad { loader(ContentType.MANGA, cursor.mangaOffset, request.limit) } }
+        val novelDeferred = async { safeBranchLoad { loader(ContentType.LIGHT_NOVEL, cursor.novelOffset, request.limit) } }
+        val mangaResult = mangaDeferred.await()
+        val novelResult = novelDeferred.await()
+        val manga = mangaResult.getOrNull()
+        val novel = novelResult.getOrNull()
+        if (manga == null && novel == null) {
+            throw ProviderException(ProviderException.Reason.UNAVAILABLE, "漫画与轻小说目录分支均暂不可用。",
+                mangaResult.exceptionOrNull() ?: novelResult.exceptionOrNull())
         }
-        val nextManga = cursor.mangaOffset + mangaConsumed; val nextNovel = cursor.novelOffset + novelConsumed
-        Page(items.distinctBy { it.id }, if ((nextManga < manga.total || nextNovel < novel.total) && items.isNotEmpty()) "$nextManga:$nextNovel" else null)
+        val items = mutableListOf<WorkSummary>()
+        var mangaConsumed = 0
+        var novelConsumed = 0
+        val mangaItems = manga?.items.orEmpty()
+        val novelItems = novel?.items.orEmpty()
+        while (items.size < request.limit && (mangaConsumed < mangaItems.size || novelConsumed < novelItems.size)) {
+            if (mangaConsumed < mangaItems.size && items.size < request.limit) items += mangaItems[mangaConsumed++]
+            if (novelConsumed < novelItems.size && items.size < request.limit) items += novelItems[novelConsumed++]
+        }
+        // A failed branch keeps its old cursor so the next page can retry it.
+        val nextManga = if (manga == null) cursor.mangaOffset else cursor.mangaOffset + mangaConsumed
+        val nextNovel = if (novel == null) cursor.novelOffset else cursor.novelOffset + novelConsumed
+        val mangaHasMore = manga == null || nextManga < manga.total
+        val novelHasMore = novel == null || nextNovel < novel.total
+        if (items.isEmpty() && (manga == null || novel == null)) {
+            throw ProviderException(ProviderException.Reason.UNAVAILABLE, "一个目录分支失败，另一个分支本页没有可返回的作品。",
+                mangaResult.exceptionOrNull() ?: novelResult.exceptionOrNull())
+        }
+        Page(items.distinctBy { it.id }, if ((mangaHasMore || novelHasMore) && items.isNotEmpty()) "$nextManga:$nextNovel" else null)
+    }
+
+    private suspend fun safeBranchLoad(loader: suspend () -> CopyPage): Result<CopyPage> = try {
+        Result.success(loader())
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Throwable) {
+        Result.failure(failure)
     }
     private fun parseCompositeCursor(raw: String?): CompositeCursor {
         if (raw == null) return CompositeCursor()
@@ -184,6 +289,6 @@ class CopyMangaProvider(
         private const val CHAPTER_PAGE_SIZE = 100
         private const val MAX_CHAPTER_PAGES = 50
         private const val MAX_CHAPTERS = 5_000
-        private fun createDefaultClient() = HttpClient { install(HttpTimeout) { requestTimeoutMillis = 10_000; connectTimeoutMillis = 5_000; socketTimeoutMillis = 8_000 } }
+        private fun createDefaultClient() = HttpClient { followRedirects = false; install(HttpTimeout) { requestTimeoutMillis = 10_000; connectTimeoutMillis = 5_000; socketTimeoutMillis = 8_000 } }
     }
 }

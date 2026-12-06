@@ -4,12 +4,16 @@ import com.copyacgn.domain.provider.ProviderException
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
-import io.ktor.client.statement.bodyAsText
+import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.URLBuilder
 import io.ktor.http.Url
 import io.ktor.http.isSuccess
+import io.ktor.utils.io.cancel
+import io.ktor.utils.io.readBuffer
+import io.ktor.utils.io.core.readText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -29,7 +33,12 @@ data class CloudEndpoint(val baseUrl: String) {
         require(parsed.encodedPath.isEmpty() || parsed.encodedPath == "/") {
             "Cloud endpoint must not contain a path."
         }
-        require(parsed.parameters.isEmpty()) { "Cloud endpoint must not contain query parameters." }
+        require(parsed.parameters.isEmpty() && parsed.fragment.isEmpty()) {
+            "Cloud endpoint must not contain query parameters or fragments."
+        }
+        require(parsed.user.isEmpty() && parsed.password.isEmpty()) {
+            "Cloud endpoint must not contain credentials."
+        }
     }
 
     val normalizedBaseUrl: String = baseUrl.trim().trimEnd('/')
@@ -126,21 +135,21 @@ class CloudNetwork(
         path: String,
         parameters: Map<String, String> = emptyMap(),
         parser: (String) -> T,
-    ): T = getText(channel, path, parameters, "application/json", MAX_METADATA_CHARS, parser)
+    ): T = getText(channel, path, parameters, "application/json", MAX_METADATA_BYTES, parser)
 
     suspend fun <T> getHtml(
         channel: CloudChannel,
         path: String,
         parameters: Map<String, String> = emptyMap(),
         parser: (String) -> T,
-    ): T = getText(channel, path, parameters, "text/html,application/xhtml+xml", MAX_HTML_CHARS, parser)
+    ): T = getText(channel, path, parameters, "text/html,application/xhtml+xml", MAX_HTML_BYTES, parser)
 
     private suspend fun <T> getText(
         channel: CloudChannel,
         path: String,
         parameters: Map<String, String>,
         accept: String,
-        maxChars: Int,
+        maxBytes: Long,
         parser: (String) -> T,
     ): T {
         require(path.startsWith("/") && !path.startsWith("//")) { "Request path must be absolute and local." }
@@ -158,15 +167,31 @@ class CloudNetwork(
                     header(HttpHeaders.Accept, accept)
                     channel.headers.forEach { (key, value) -> header(key, value) }
                 }
-                val body = response.bodyAsText()
+
                 if (!response.status.isSuccess()) {
-                    throw statusException(response.status, body)
+                    response.bodyAsChannel().cancel()
+                    throw statusException(response.status)
                 }
+
+                // Provider-created clients disable automatic redirects. This check is a second
+                // boundary against accepting a response from an unregistered origin.
+                val finalUrl = response.call.request.url
+                val expectedHost = Url(endpoint.normalizedBaseUrl).host
+                if (finalUrl.protocol.name != "https" ||
+                    !finalUrl.host.equals(expectedHost, ignoreCase = true) ||
+                    finalUrl.port != Url(endpoint.normalizedBaseUrl).port
+                ) {
+                    response.bodyAsChannel().cancel()
+                    throw ProviderException(
+                        ProviderException.Reason.UNAVAILABLE,
+                        "云端节点尝试跳转到未登记的站点，已拒绝该响应。",
+                        allowEndpointFailover = false,
+                    )
+                }
+
+                val body = readBodyLimited(response, maxBytes)
                 if (body.isBlank()) {
                     throw ProviderException(ProviderException.Reason.UNAVAILABLE, "云端返回了空响应。")
-                }
-                if (body.length > maxChars) {
-                    throw ProviderException(ProviderException.Reason.INVALID_DATA, "云端响应超过当前内容大小上限。")
                 }
 
                 // Parsing is inside the health boundary: HTTP reachability alone is not success.
@@ -192,20 +217,55 @@ class CloudNetwork(
         )
     }
 
-    private fun statusException(status: HttpStatusCode, body: String): ProviderException {
+    private suspend fun readBodyLimited(response: HttpResponse, maxBytes: Long): String {
+        val channel = response.bodyAsChannel()
+        try {
+            val declaredLength = response.headers[HttpHeaders.ContentLength]?.toLongOrNull()
+            if (declaredLength != null && declaredLength > maxBytes) {
+                throw ProviderException(
+                    ProviderException.Reason.INVALID_DATA,
+                    "云端响应超过当前内容大小上限。",
+                    allowEndpointFailover = false,
+                )
+            }
+
+            // Read at most maxBytes + 1 bytes. This detects overflow without buffering an
+            // unbounded response in bodyAsText(). Decode only after the bounded read completes.
+            val buffer = channel.readBuffer(maxBytes + 1L)
+            if (buffer.size > maxBytes) {
+                throw ProviderException(
+                    ProviderException.Reason.INVALID_DATA,
+                    "云端响应超过当前内容大小上限。",
+                    allowEndpointFailover = false,
+                )
+            }
+            return buffer.readText()
+        } finally {
+            // Cancel any unread remainder on success, overflow, parse failure, or cancellation.
+            channel.cancel()
+        }
+    }
+
+    private fun statusException(status: HttpStatusCode): ProviderException {
+        val retryableServerError = status.value in 500..599
         val reason = when (status.value) {
-            401, 403 -> ProviderException.Reason.UNAUTHORIZED
+            401 -> ProviderException.Reason.UNAUTHORIZED
+            403 -> ProviderException.Reason.FORBIDDEN
             404 -> ProviderException.Reason.NOT_FOUND
             429 -> ProviderException.Reason.RATE_LIMITED
-            else -> ProviderException.Reason.UNAVAILABLE
+            408 -> ProviderException.Reason.UNAVAILABLE
+            else -> if (retryableServerError) ProviderException.Reason.UNAVAILABLE else ProviderException.Reason.INVALID_DATA
         }
-        val contentTypeHint = if (body.trimStart().startsWith("<")) "，节点返回了网页而非数据" else ""
-        return ProviderException(reason, "云端请求失败（HTTP ${status.value}）$contentTypeHint。")
+        return ProviderException(
+            reason,
+            "云端请求失败（HTTP ${status.value}）。",
+            allowEndpointFailover = retryableServerError || status.value == 408,
+        )
     }
 
     companion object {
-        private const val MAX_METADATA_CHARS = 4_000_000
-        private const val MAX_HTML_CHARS = 1_500_000
+        private const val MAX_METADATA_BYTES = 4_000_000L
+        private const val MAX_HTML_BYTES = 1_500_000L
         private val FAILOVER_REASONS = setOf(
             ProviderException.Reason.UNAVAILABLE,
             ProviderException.Reason.INVALID_DATA,
