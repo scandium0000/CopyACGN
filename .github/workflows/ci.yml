@@ -78,6 +78,10 @@ jobs:
 
       - name: Run Android UI smoke tests on API 37 emulator
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          # android-emulator-runner does not propagate GitHub's default workspace
+          # variables into this script shell; pass the destination explicitly.
+          CI_ARTIFACTS: ${{ github.workspace }}/ci-artifacts
         with:
           api-level: "37.0"
           target: google_apis
@@ -88,7 +92,6 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
           script: |
             set +e
-            CI_ARTIFACTS="${GITHUB_WORKSPACE}/ci-artifacts"
             mkdir -p "$CI_ARTIFACTS"
 
             # Capture logcat while tests run. A post-test dump can miss the crash when
