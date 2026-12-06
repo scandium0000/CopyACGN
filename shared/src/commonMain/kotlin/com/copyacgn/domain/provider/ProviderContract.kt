@@ -2,14 +2,24 @@ package com.copyacgn.domain.provider
 
 import com.copyacgn.domain.model.ContentId
 import com.copyacgn.domain.model.ContentStructure
+import com.copyacgn.domain.model.ContentType
 import com.copyacgn.domain.model.ProviderId
 import com.copyacgn.domain.model.WorkDetail
 import com.copyacgn.domain.model.WorkSummary
 
 enum class ProviderCapability { CATALOG, SEARCH, WORK_DETAIL, CONTENT_STRUCTURE, MANGA_PAGES, NOVEL_CONTENT, PLAYBACK }
 
-data class ProviderDescriptor(val id: ProviderId, val displayName: String, val capabilities: Set<ProviderCapability>) {
-    init { require(displayName.isNotBlank()) { "Provider display name must not be blank." } }
+data class ProviderDescriptor(
+    val id: ProviderId,
+    val displayName: String,
+    val capabilities: Set<ProviderCapability>,
+    val supportedTypes: Set<ContentType> = ContentType.entries.toSet(),
+) {
+    init {
+        require(displayName.isNotBlank()) { "Provider display name must not be blank." }
+        require(supportedTypes.isNotEmpty()) { "A provider must support at least one content type." }
+    }
+    fun supports(type: ContentType): Boolean = type in supportedTypes
 }
 interface Provider { val descriptor: ProviderDescriptor }
 data class PageRequest(val limit: Int = 20, val cursor: String? = null) {

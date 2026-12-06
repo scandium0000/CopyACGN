@@ -8,11 +8,18 @@ class MockProvider(
     private val failures: Map<Operation, ProviderException.Reason> = emptyMap(),
     providerId: String = "mock",
     displayName: String = "CopyACGN Offline Fixtures",
+    supportedTypes: Set<ContentType> = ContentType.entries.toSet(),
 ) : CatalogProvider, SearchProvider, WorkDetailProvider, ContentStructureProvider {
     enum class Operation { CATALOG, SEARCH, DETAIL, STRUCTURE }
-    override val descriptor = ProviderDescriptor(ProviderId(providerId), displayName, setOf(
-        ProviderCapability.CATALOG, ProviderCapability.SEARCH, ProviderCapability.WORK_DETAIL, ProviderCapability.CONTENT_STRUCTURE,
-    ))
+    override val descriptor = ProviderDescriptor(
+        id = ProviderId(providerId),
+        displayName = displayName,
+        capabilities = setOf(
+            ProviderCapability.CATALOG, ProviderCapability.SEARCH,
+            ProviderCapability.WORK_DETAIL, ProviderCapability.CONTENT_STRUCTURE,
+        ),
+        supportedTypes = supportedTypes,
+    )
     private val worksById = works.associateBy { it.summary.id }
     init { require(worksById.size == works.size) { "Mock work IDs must be unique." } }
     override suspend fun catalog(request: PageRequest): Page<WorkSummary> {

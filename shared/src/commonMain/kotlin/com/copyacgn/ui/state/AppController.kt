@@ -40,8 +40,10 @@ data class AppUiState(
     val currentProviderId: ProviderId = ProviderId("mock"),
     val providerDisplayName: String = "CopyACGN Offline Fixtures",
     val providerCapabilities: Set<ProviderCapability> = emptySet(),
+    val providerSupportedTypes: Set<ContentType> = ContentType.entries.toSet(),
 ) {
     val visibleCatalog get() = catalog.filter { selectedType == null || it.type == selectedType }
+    val supportsSelectedType get() = selectedType == null || selectedType in providerSupportedTypes
     val libraryIds get() = library.mapTo(mutableSetOf()) { it.contentId }
 }
 class AppController(
@@ -61,6 +63,7 @@ class AppController(
     private val _state = MutableStateFlow(AppUiState(
         availableProviders = providerRegistry.descriptors(), currentProviderId = initialDescriptor.id,
         providerDisplayName = initialDescriptor.displayName, providerCapabilities = initialDescriptor.capabilities,
+        providerSupportedTypes = initialDescriptor.supportedTypes,
     ))
     val state: StateFlow<AppUiState> = _state.asStateFlow()
     private var catalogJob: Job? = null
@@ -96,6 +99,7 @@ class AppController(
             query = "", searchResults = emptyList(), hasSearched = false, isCatalogLoading = false,
             isSearching = false, isDetailLoading = false, errorMessage = null, currentProviderId = descriptor.id,
             providerDisplayName = descriptor.displayName, providerCapabilities = descriptor.capabilities,
+            providerSupportedTypes = descriptor.supportedTypes,
         ) }
         refreshCatalog()
     }
@@ -112,6 +116,12 @@ class AppController(
     fun submitSearch() {
         val query = _state.value.query.trim()
         if (query.isEmpty()) return
+        if (!_state.value.supportsSelectedType) {
+            searchJob?.cancel()
+            searchGeneration++
+            _state.update { it.copy(searchResults = emptyList(), hasSearched = true, isSearching = false, errorMessage = null) }
+            return
+        }
         val generation = ++searchGeneration
         val providerId = _state.value.currentProviderId
         val type = _state.value.selectedType
