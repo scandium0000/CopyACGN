@@ -144,7 +144,7 @@ class AppController(
         detailJob = scope.launch {
             runCatching { catalogRepository.workDetail(providerId, contentId) }
                 .onSuccess { detail -> if (generation == detailGeneration) _state.update { it.copy(detail = detail, isDetailLoading = false) } }
-                .onFailure { error -> if (generation == detailGeneration) setError(error) { it.copy(isDetailLoading = false) } }
+                .onFailure { error -> if (error !is CancellationException && generation == detailGeneration) setError(error) { it.copy(isDetailLoading = false) } }
         }
     }
     fun navigateBack() {
