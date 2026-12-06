@@ -13,6 +13,26 @@ dependencies {
     implementation(libs.ktor.client.okhttp)
 }
 
+abstract class CopyLauncherIconTask : DefaultTask() {
+    @get:InputFile
+    abstract val source: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+
+    @TaskAction
+    fun copyIcon() {
+        val output = outputDirectory.file("drawable-nodpi/copyacgn_icon.png").get().asFile
+        output.parentFile.mkdirs()
+        source.get().asFile.copyTo(output, overwrite = true)
+    }
+}
+
+val copyLauncherIcon = tasks.register<CopyLauncherIconTask>("copyLauncherIcon") {
+    source.set(rootProject.file("docs/copyacgn-icon.png"))
+    outputDirectory.set(layout.buildDirectory.dir("generated/res/launcher"))
+}
+
 android {
     namespace = "com.copyacgn"
     compileSdk {
@@ -42,6 +62,13 @@ android {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
     }
+}
+
+androidComponents.onVariants { variant ->
+    variant.sources.res?.addGeneratedSourceDirectory(
+        copyLauncherIcon,
+        CopyLauncherIconTask::outputDirectory,
+    )
 }
 
 kotlin {

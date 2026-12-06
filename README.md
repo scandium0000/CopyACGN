@@ -1,6 +1,6 @@
 <p align="center">
   <img
-    src="docs/assets/copyacgn-icon.png"
+    src="docs/copyacgn-icon.png"
     alt="CopyACGN Logo"
     width="160"
   />
