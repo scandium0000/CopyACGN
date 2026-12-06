@@ -80,6 +80,9 @@ internal object CopyMangaFilterParser {
     }
 
     /** Fallback /api/v3/theme/comic/count only guarantees the dynamic theme list. */
+    fun parseMangaThemeCountOptions(body: String, providerId: ProviderId): ProviderFilterOptions =
+        parseMangaThemeCountOptions(parseObject(body), providerId)
+
     fun parseMangaThemeCountOptions(root: JsonObject, providerId: ProviderId): ProviderFilterOptions {
         val themes = parseTags(root.array("list"))
         return ProviderFilterOptions(
