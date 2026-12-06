@@ -22,13 +22,15 @@ Shared theme and components; home, search, category, detail, library and setting
 
 ## C1 — Cloud catalog foundation
 
-**Status:** Shared implementation and offline contract tests are implemented. The third-party adapter is explicitly opt-in and experimental; production default activation still requires ADR-0002 rights/terms review.
+**Status:** Shared implementation and offline contract tests are implemented. The development build starts with a built-in combination of CopyManga manga/light novels and Yinghua public anime metadata, with offline Fixtures available as an explicit alternative. This development default is not a production rights/terms approval; ADR-0002 review remains required before release.
 
 - Shared Ktor runtime with HTTPS-only endpoints, bounded failover, cooldowns and business-validated latency.
 - Manga mirror and official API channels without account credentials, device identifiers, insecure TLS or WebView dependencies.
 - Manga/light-novel catalog, search, details, manga chapters and light-novel volume structure.
 - Stable provider-prefixed IDs, fixtures, malformed-response tests and UI generation guards.
-- Runtime selection between deterministic offline fixtures and experimental cloud metadata.
+- Runtime selection between deterministic offline fixtures and the built-in cloud metadata provider.
+- Ksoup-based public HTML parsing for the confirmed Yinghua site, restricted to anime catalog, search, details, safe HTTPS cover links and episode/line structure. Requests are serialized and rate-limited; scripts, players, media URLs, cookies and access-control bypasses are excluded.
+- AEG 天使 is not integrated pending a confirmed exact site entry. AnimeGarden is not part of the current implementation.
 
 Validation boundary:
 - Automated tests use deterministic fixtures/MockEngine rather than live services.
@@ -47,7 +49,7 @@ Catalog/detail workflows, readers, progress, local library and import/export. Lo
 
 ## A5 — Anime feature
 
-Catalog, search, detail, seasons/episodes, favorites/history and independently evaluated playback adapters after rights/API review. The independent `ANIME` type, offline season/episode fixture, shared filters and provider-supported-type declarations are present; no cloud anime catalog or playback adapter is enabled.
+Catalog, search, detail, seasons/episodes, favorites/history and independently evaluated playback adapters after rights/API review. The independent `ANIME` type, offline season/episode fixture, shared filters and provider-supported-type declarations are present. Yinghua public HTML now provides a cloud anime catalog, search, details and episode/line structure; it does not provide playback capability. AEG 天使 remains unintegrated, and no playback adapter is enabled.
 
 ## A6 — Platform hardening
 

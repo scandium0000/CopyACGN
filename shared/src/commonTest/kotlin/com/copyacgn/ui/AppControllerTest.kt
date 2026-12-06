@@ -4,6 +4,7 @@ import com.copyacgn.data.provider.MockCatalogFixture
 import com.copyacgn.data.provider.MockProvider
 import com.copyacgn.domain.model.ContentType
 import com.copyacgn.domain.model.ProviderId
+import com.copyacgn.domain.provider.*
 import com.copyacgn.ui.state.*
 import kotlin.test.*
 import kotlinx.coroutines.CoroutineScope
@@ -77,6 +78,27 @@ class AppControllerTest {
         val structure = assertIs<com.copyacgn.domain.model.ContentStructure.Anime>(controller.state.value.detail?.structure)
         assertEquals(2, structure.episodes.size)
         assertEquals(listOf("Departure", "Above the Clouds"), structure.episodes.map { it.title })
+    }
+    @Test fun searchPassesSelectedTypeToProviderRequest() = runTest {
+        val searchRequests = mutableListOf<PageRequest>()
+        val provider = object : CatalogProvider, SearchProvider {
+            override val descriptor = ProviderDescriptor(
+                id = ProviderId("recording"),
+                displayName = "Recording Provider",
+                capabilities = setOf(ProviderCapability.CATALOG, ProviderCapability.SEARCH),
+            )
+            override suspend fun catalog(request: PageRequest) = Page(MockCatalogFixture.works.map { it.summary })
+            override suspend fun search(query: String, request: PageRequest): Page<com.copyacgn.domain.model.WorkSummary> {
+                searchRequests += request
+                return Page(listOf(MockCatalogFixture.anime.summary))
+            }
+        }
+        val controller = AppController(CoroutineScope(UnconfinedTestDispatcher(testScheduler)), listOf(provider))
+        advanceUntilIdle()
+        controller.selectType(ContentType.ANIME)
+        controller.openSearch(); controller.updateQuery("Sky"); controller.submitSearch(); advanceUntilIdle()
+        assertEquals(listOf(ContentType.ANIME), searchRequests.map { it.type })
+        assertEquals(listOf(MockCatalogFixture.anime.summary.id), controller.state.value.searchResults.map { it.id })
     }
     @Test fun unsupportedAnimeSearchDoesNotCallProviderSearch() = runTest {
         val provider = MockProvider(supportedTypes = setOf(ContentType.MANGA, ContentType.LIGHT_NOVEL))

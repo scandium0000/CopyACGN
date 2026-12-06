@@ -22,7 +22,11 @@ data class ProviderDescriptor(
     fun supports(type: ContentType): Boolean = type in supportedTypes
 }
 interface Provider { val descriptor: ProviderDescriptor }
-data class PageRequest(val limit: Int = 20, val cursor: String? = null) {
+data class PageRequest(
+    val limit: Int = 20,
+    val cursor: String? = null,
+    val type: ContentType? = null,
+) {
     init {
         require(limit in 1..100) { "Page limit must be between 1 and 100." }
         require(cursor == null || cursor.isNotBlank()) { "Page cursor must not be blank." }

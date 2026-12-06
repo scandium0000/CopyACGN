@@ -39,9 +39,18 @@ Any additional Copycopy migration must record the exact repository, branch, comm
 4. Do not assume a PR is merged or that its code is present in the upstream default branch. Pin and inspect the exact fork/branch/commit used.
 5. Re-audit known defects before reuse; see `docs/COPYCOPY_DEFECT_AUDIT.md`.
 
+## Ksoup (Kotlin Multiplatform HTML parser)
+
+- Dependency: `com.fleeksoft.ksoup:ksoup:0.2.6` (core string-parsing library only; no Ksoup network extension).
+- Upstream repository: https://github.com/fleeksoft/ksoup
+- License: MIT License.
+- Copyright notices: `Copyright (c) 2009-2025 Jonathan Hedley <https://jsoup.org/>` and `Ksoup port Copyright (c) 2023–2025 FLEEK SOFT`.
+- Full upstream license copy: `licenses/Ksoup-MIT.txt`.
+- Use in CopyACGN: parse already-fetched, untrusted public HTML with DOM/CSS selectors in the Yinghua provider. Network access remains in the shared Ktor boundary; no upstream source files are copied into this repository.
+
 ## Initial runtime dependency baseline
 
-The generated KMP scaffold declares its direct dependencies and pinned versions in `gradle/libs.versions.toml` and module build files. The initial set includes Kotlin/Compose Multiplatform, AndroidX Activity and Lifecycle, Compose Navigation and Material components, Kotlin Coroutines, Ktor, kotlinx.serialization, and Coil. These are resolved build dependencies, not copied source files.
+The generated KMP scaffold declares its direct dependencies and pinned versions in `gradle/libs.versions.toml` and module build files. The initial set includes Kotlin/Compose Multiplatform, AndroidX Activity and Lifecycle, Compose Navigation and Material components, Kotlin Coroutines, Ktor, kotlinx.serialization, Coil, and Ksoup. These are resolved build dependencies, not copied source files.
 
 Before distributing application binaries, generate and review a complete dependency/license inventory, including transitive dependencies, and add exact versions, SPDX identifiers, and attribution requirements here. No dependency is approved for redistribution solely because it appears in the scaffold.
 

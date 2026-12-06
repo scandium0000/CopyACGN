@@ -38,7 +38,7 @@ data class CloudEndpoint(val baseUrl: String) {
 data class CloudChannel(
     val id: String,
     val endpoints: List<CloudEndpoint>,
-    val maxCandidates: Int = 3,
+    val maxCandidates: Int = minOf(3, endpoints.size),
     val headers: Map<String, String> = emptyMap(),
 ) {
     init {
@@ -115,7 +115,7 @@ class NodeHealthTracker(
     }
 }
 
-/** Bounded sequential failover for untrusted cloud JSON APIs. */
+/** Bounded sequential failover for untrusted cloud JSON and HTML metadata. */
 class CloudNetwork(
     private val client: HttpClient,
     private val health: NodeHealthTracker,
@@ -125,6 +125,22 @@ class CloudNetwork(
         channel: CloudChannel,
         path: String,
         parameters: Map<String, String> = emptyMap(),
+        parser: (String) -> T,
+    ): T = getText(channel, path, parameters, "application/json", MAX_METADATA_CHARS, parser)
+
+    suspend fun <T> getHtml(
+        channel: CloudChannel,
+        path: String,
+        parameters: Map<String, String> = emptyMap(),
+        parser: (String) -> T,
+    ): T = getText(channel, path, parameters, "text/html,application/xhtml+xml", MAX_HTML_CHARS, parser)
+
+    private suspend fun <T> getText(
+        channel: CloudChannel,
+        path: String,
+        parameters: Map<String, String>,
+        accept: String,
+        maxChars: Int,
         parser: (String) -> T,
     ): T {
         require(path.startsWith("/") && !path.startsWith("//")) { "Request path must be absolute and local." }
@@ -139,7 +155,7 @@ class CloudNetwork(
                     parameters.forEach { (key, value) -> this.parameters.append(key, value) }
                 }.buildString()
                 val response = client.get(url) {
-                    header(HttpHeaders.Accept, "application/json")
+                    header(HttpHeaders.Accept, accept)
                     channel.headers.forEach { (key, value) -> header(key, value) }
                 }
                 val body = response.bodyAsText()
@@ -149,8 +165,8 @@ class CloudNetwork(
                 if (body.isBlank()) {
                     throw ProviderException(ProviderException.Reason.UNAVAILABLE, "云端返回了空响应。")
                 }
-                if (body.length > MAX_METADATA_CHARS) {
-                    throw ProviderException(ProviderException.Reason.INVALID_DATA, "云端元数据响应过大。")
+                if (body.length > maxChars) {
+                    throw ProviderException(ProviderException.Reason.INVALID_DATA, "云端响应超过当前内容大小上限。")
                 }
 
                 // Parsing is inside the health boundary: HTTP reachability alone is not success.
@@ -189,6 +205,7 @@ class CloudNetwork(
 
     companion object {
         private const val MAX_METADATA_CHARS = 4_000_000
+        private const val MAX_HTML_CHARS = 1_500_000
         private val FAILOVER_REASONS = setOf(
             ProviderException.Reason.UNAVAILABLE,
             ProviderException.Reason.INVALID_DATA,

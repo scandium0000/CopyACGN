@@ -128,7 +128,10 @@ class AppController(
         searchJob?.cancel()
         searchJob = scope.launch {
             _state.update { it.copy(isSearching = true, hasSearched = true, errorMessage = null) }
-            runCatching { catalogRepository.search(providerId, query).items.filter { type == null || it.type == type } }
+            runCatching {
+                catalogRepository.search(providerId, query, PageRequest(type = type)).items
+                    .filter { type == null || it.type == type }
+            }
                 .onSuccess { results -> if (generation == searchGeneration) _state.update { it.copy(searchResults = results, isSearching = false) } }
                 .onFailure { error -> if (error !is CancellationException && generation == searchGeneration) setError(error) { it.copy(isSearching = false) } }
         }
@@ -146,7 +149,7 @@ class AppController(
     }
     fun navigateBack() {
         detailGeneration++; searchGeneration++; detailJob?.cancel(); searchJob?.cancel()
-        _state.update { it.copy(destination = AppDestination.Main, detail = null, isDetailLoading = false, isSearching = false, errorMessage = null) }
+        _state.update { it.copy(destination = AppDestination.Main, detail = null, isDetailLoading = false, isSearching = false) }
     }
     fun toggleCurrentLibraryEntry() {
         val contentId = _state.value.detail?.summary?.id ?: return

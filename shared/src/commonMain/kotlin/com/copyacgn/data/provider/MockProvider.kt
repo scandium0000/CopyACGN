@@ -24,7 +24,7 @@ class MockProvider(
     init { require(worksById.size == works.size) { "Mock work IDs must be unique." } }
     override suspend fun catalog(request: PageRequest): Page<WorkSummary> {
         failIfConfigured(Operation.CATALOG)
-        return worksById.values.map { it.summary }.paginate(request)
+        return worksById.values.map { it.summary }.filter { request.type == null || it.type == request.type }.paginate(request)
     }
     override suspend fun search(query: String, request: PageRequest): Page<WorkSummary> {
         failIfConfigured(Operation.SEARCH)
@@ -33,13 +33,13 @@ class MockProvider(
         return worksById.values.filter { work ->
             work.summary.title.contains(q, true) || work.summary.authors.any { it.contains(q, true) } ||
                 work.tags.any { it.contains(q, true) } || work.description.contains(q, true)
-        }.map { it.summary }.paginate(request)
+        }.map { it.summary }.filter { request.type == null || it.type == request.type }.paginate(request)
     }
     override suspend fun workDetail(contentId: ContentId): WorkDetail? { failIfConfigured(Operation.DETAIL); return worksById[contentId] }
     override suspend fun contentStructure(contentId: ContentId): ContentStructure? { failIfConfigured(Operation.STRUCTURE); return worksById[contentId]?.structure }
     private fun <T> List<T>.paginate(request: PageRequest): Page<T> {
         val offset = request.cursor?.let { it.toIntOrNull() ?: throw ProviderException(ProviderException.Reason.INVALID_DATA, "Mock cursor is invalid: $it") } ?: 0
-        if (offset !in 0..size) throw ProviderException(ProviderException.Reason.INVALID_DATA, "Mock cursor is outside the fixture range: $offset")
+        if (offset !in 0..size) throw ProviderException(ProviderException.Reason.INVALID_DATA, "Mock cursor is outside the fixture range: $it")
         val end = minOf(offset + request.limit, size)
         return Page(subList(offset, end), if (end < size) end.toString() else null)
     }

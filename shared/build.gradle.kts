@@ -27,6 +27,7 @@ kotlin {
             implementation(libs.navigation.compose); implementation(libs.androidx.lifecycle.runtimeCompose); implementation(libs.compose.material.icons.core)
             implementation(libs.ktor.client.core); implementation(libs.ktor.client.content.negotiation); implementation(libs.ktor.serialization.kotlinx.json)
             implementation(libs.coil.compose); implementation(libs.coil.network.ktor)
+            implementation(libs.ksoup)
         }
     }
 }

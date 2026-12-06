@@ -56,6 +56,29 @@ class CopyMangaProviderTest {
         assertEquals(listOf("volume-volume-1", "volume-volume-2"), novelStructure.chapters.map { it.id.value })
         provider.close()
     }
+    @Test fun typedRequestsAvoidUnsupportedBranches() = runTest {
+        val requestedPaths = mutableListOf<String>()
+        val engine = MockEngine { request ->
+            requestedPaths += request.url.encodedPath
+            val body = when (request.url.encodedPath) {
+                "/api/v3/comics" -> CopyMangaFixtures.mangaPage()
+                "/api/v3/search/books" -> CopyMangaFixtures.novelPage()
+                else -> error("Unexpected test path: ${request.url.encodedPath}")
+            }
+            respond(body, headers = headersOf(HttpHeaders.ContentType, "application/json"))
+        }
+        val provider = CopyMangaProvider(HttpClient(engine)) { 0L }
+        assertTrue(provider.catalog(PageRequest(type = ContentType.ANIME)).items.isEmpty())
+        assertTrue(provider.search("索引", PageRequest(type = ContentType.ANIME)).items.isEmpty())
+        assertTrue(requestedPaths.isEmpty())
+        val manga = provider.catalog(PageRequest(limit = 1, type = ContentType.MANGA))
+        assertEquals(listOf(ContentId("copymanga:manga:star-library")), manga.items.map { it.id })
+        assertEquals("1:0", manga.nextCursor)
+        val novels = provider.search("索引", PageRequest(type = ContentType.LIGHT_NOVEL))
+        assertEquals(listOf(ContentId("copymanga:novel:moon-index")), novels.items.map { it.id })
+        assertEquals(listOf("/api/v3/comics", "/api/v3/search/books"), requestedPaths)
+        provider.close()
+    }
     @Test fun invalidCursorAndCrossProviderIdAreRejectedWithoutRequests() = runTest {
         val provider = CopyMangaProvider(HttpClient(MockEngine { error("No request expected") })) { 0L }
         val cursorError = assertFailsWith<ProviderException> { provider.catalog(PageRequest(cursor = "broken")) }

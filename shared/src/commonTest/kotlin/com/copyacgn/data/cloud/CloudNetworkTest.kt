@@ -22,6 +22,19 @@ class CloudNetworkTest {
         assertFailsWith<IllegalArgumentException> { CloudChannel("secret", listOf(first), headers = mapOf("Authorization" to "Token secret")) }
         assertFailsWith<IllegalArgumentException> { CloudChannel("cookie", listOf(first), headers = mapOf("cookie" to "session=secret")) }
     }
+    @Test fun htmlRequestsUseDedicatedAcceptHeaderAndParserBoundary() = runTest {
+        var accept: String? = null
+        val engine = MockEngine { request ->
+            accept = request.headers[HttpHeaders.Accept]
+            respond("<html><body>目录</body></html>", headers = headersOf(HttpHeaders.ContentType, "text/html"))
+        }
+        val network = CloudNetwork(HttpClient(engine), NodeHealthTracker({ 0L })) { 0L }
+        val result = network.getHtml(CloudChannel("html", listOf(first)), "/") { body ->
+            assertTrue(body.contains("目录")); "parsed"
+        }
+        assertEquals("parsed", result)
+        assertEquals("text/html,application/xhtml+xml", accept)
+    }
     @Test fun malformedSuccessfulHttpResponseFailsOverAndIsNotMarkedHealthy() = runTest {
         var now = 1_000L
         val health = NodeHealthTracker({ now })

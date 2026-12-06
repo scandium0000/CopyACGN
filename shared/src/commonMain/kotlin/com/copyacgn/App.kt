@@ -8,8 +8,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.copyacgn.data.provider.BuiltInProvider
 import com.copyacgn.data.provider.MockProvider
-import com.copyacgn.data.provider.copymanga.CopyMangaProvider
 import com.copyacgn.ui.components.ErrorBanner
 import com.copyacgn.ui.components.LoadingState
 import com.copyacgn.ui.screens.*
@@ -19,9 +19,9 @@ import com.copyacgn.ui.theme.CopyAcgnTheme
 @Composable
 fun App() {
     val scope = rememberCoroutineScope()
-    val cloudProvider = remember { CopyMangaProvider() }
-    val controller = remember { AppController(scope, listOf(MockProvider(), cloudProvider)) }
-    DisposableEffect(cloudProvider) { onDispose { cloudProvider.close() } }
+    val builtInProvider = remember { BuiltInProvider() }
+    val controller = remember { AppController(scope, listOf(builtInProvider, MockProvider())) }
+    DisposableEffect(builtInProvider) { onDispose { builtInProvider.close() } }
     val state by controller.state.collectAsState()
     CopyAcgnTheme(darkThemeOverride = state.darkThemeOverride) {
         Surface(modifier = Modifier.fillMaxSize()) {

@@ -29,8 +29,15 @@ fun ProfileScreen(state: AppUiState, onSelectTheme: (Boolean?) -> Unit, onSelect
             state.availableProviders.forEach { provider ->
                 FilterChip(provider.id == state.currentProviderId, { onSelectProvider(provider.id) }, modifier = Modifier.fillMaxWidth(), label = { Text(provider.displayName) })
             }
+            if (state.currentProviderId.value == "builtin") Text(
+                "开发版默认组合 CopyManga 漫画／轻小说与樱花动漫公开 HTML 目录。动漫仅展示元数据和剧集线路结构，不抓取播放地址；可随时切换离线 Fixtures。",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            ) else if (state.currentProviderId.value != "mock") Text(
+                "实验适配器仅使用公开元数据，不包含登录、支付或阅读正文。节点可用性以实际请求为准。",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             if (state.currentProviderId.value != "mock") Text(
-                "实验适配器仅使用公开元数据，不包含登录、支付或阅读正文。节点可用性以实际请求为准；正式默认启用前仍需内容权利与条款审查。",
+                "开发默认启用不代表生产发布已通过内容权利、站点条款或隐私审查；公开可访问不等于已获内容授权。",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         } }
@@ -51,7 +58,7 @@ fun ProfileScreen(state: AppUiState, onSelectTheme: (Boolean?) -> Unit, onSelect
             Text("重启应用后不会保留；SQLDelight 持久化尚未接入。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         } }
         item { InfoCard("开发范围") {
-            Text("C1 已接入云端目录、搜索、详情与章节契约，并保留离线 Fixtures。")
+            Text("C1 已接入云端目录、搜索、详情与章节／剧集结构，并保留离线 Fixtures。")
             Text("正文阅读、简繁转换和可靠下载将分别进入 C2、C3、C4；当前不会显示伪造的可用入口。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         } }
     }
