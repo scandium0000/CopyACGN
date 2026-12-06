@@ -66,6 +66,8 @@ Development uses a GitHub-first workflow: source changes are managed through Git
 - A1 KMP/CMP scaffold: generated from a pinned official Kotlin template.
 - A2 shared domain, provider contracts, deterministic offline fixtures, in-memory repositories, and regression tests: implemented.
 - A3 shared Compose GUI: implemented for home, category, deterministic demo ranking, search, work detail, library, and appearance settings. The GUI uses the A2 repositories rather than hard-coded screen output.
+- C1 cloud catalog foundation: implemented behind explicit opt-in in `我的 / 数据源`. It includes shared Ktor failover, business-verified endpoint health, manga/light-novel catalog and search, details, manga chapters and novel volumes. Offline fixtures remain the default until the provider rights/terms gate is satisfied.
+- C1 automated coverage uses fixtures and MockEngine. Live endpoints are untrusted, changeable dependencies; smoke-test observations are not availability guarantees. Web runtime access additionally depends on CORS/browser restrictions.
 - The regular CI workflow runs Shared tests, Android Debug APK packaging, and the Desktop build, and uploads `CopyACGN-Android-debug` when all required steps succeed.
 - Library and progress repositories are still in-memory; SQLDelight persistence and migrations are not implemented.
 - Local-novel import, chapter content, manga pages, playback, and the actual readers are not implemented. Catalog access does not imply content or playback capability.
