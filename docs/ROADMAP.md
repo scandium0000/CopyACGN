@@ -18,7 +18,7 @@ Content types, internal/provider IDs, work/chapter/volume/progress models, repos
 
 ## A3 — Shared design system and navigation
 
-Shared theme and components; home, search, category, detail, library and settings shells; UI state and accessibility baseline.
+Shared theme and components; home, search, category, detail, library and settings shells; UI state and accessibility baseline. The catalog UI now includes Coil-backed covers with fallbacks, swipeable featured works, horizontal recommendations, explainable local sorting, shared content-type filters, and chapter/episode ordering. Sorting positions are not presented as live cloud rankings.
 
 ## C1 — Cloud catalog foundation
 
@@ -47,7 +47,7 @@ Catalog/detail workflows, readers, progress, local library and import/export. Lo
 
 ## A5 — Anime feature
 
-Catalog, search, detail, seasons/episodes, favorites/history and independently evaluated playback adapters after rights/API review.
+Catalog, search, detail, seasons/episodes, favorites/history and independently evaluated playback adapters after rights/API review. The independent `ANIME` type, offline season/episode fixture, shared filters and provider-supported-type declarations are present; no cloud anime catalog or playback adapter is enabled.
 
 ## A6 — Platform hardening
 
