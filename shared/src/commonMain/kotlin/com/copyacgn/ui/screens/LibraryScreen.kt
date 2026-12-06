@@ -1,17 +1,7 @@
 package com.copyacgn.ui.screens
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -27,8 +17,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.copyacgn.domain.model.ContentId
+import com.copyacgn.domain.model.ContentType
 import com.copyacgn.domain.model.ProgressPayload
 import com.copyacgn.domain.model.WorkSummary
+import com.copyacgn.ui.components.ContentTypeFilter
 import com.copyacgn.ui.components.EmptyState
 import com.copyacgn.ui.components.WorkCover
 import com.copyacgn.ui.components.displayName
@@ -39,32 +31,46 @@ fun LibraryScreen(
     state: AppUiState,
     onOpenWork: (WorkSummary) -> Unit,
     onSetPinned: (ContentId, Boolean) -> Unit,
+    onSelectType: (ContentType?) -> Unit,
 ) {
-    val worksById = state.catalog.associateBy { it.id }
+    val worksById = state.visibleCatalog.associateBy { it.id }
     val entries = state.library.mapNotNull { entry ->
         worksById[entry.contentId]?.let { work -> Triple(entry, work, state.progress[entry.contentId]) }
     }
-    if (entries.isEmpty()) {
-        EmptyState(
-            title = "书架还是空的",
-            subtitle = "打开作品详情并选择“加入书架”，收藏会立即显示在这里。",
-        )
-        return
-    }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
+            ContentTypeFilter(
+                selectedType = state.selectedType,
+                onSelect = onSelectType,
+                supportedTypes = state.providerSupportedTypes,
+            )
+        }
+        if (entries.isEmpty()) {
+            item {
+                EmptyState(
+                    title = if (state.library.isEmpty()) "书架还是空的" else "当前内容分支没有收藏",
+                    subtitle = "打开作品详情并选择“加入书架”，收藏会立即显示在这里。书架目前仅保存在本次运行中。",
+                    modifier = Modifier.fillParentMaxSize(),
+                )
+            }
+            return@LazyColumn
+        }
+        item {
             Text(
                 text = "${entries.size} 部作品 · 内存书架",
+                modifier = Modifier.padding(horizontal = 16.dp),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         items(entries, key = { it.first.contentId.value }) { (entry, work, progress) ->
-            Card(modifier = Modifier.fillMaxWidth().clickable { onOpenWork(work) }) {
+            Card(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).clickable { onOpenWork(work) },
+            ) {
                 Row(
                     modifier = Modifier.padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -80,11 +86,11 @@ fun LibraryScreen(
                         Text(
                             text = work.type.displayName(),
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = MaterialTheme.colorScheme.primary,
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = progress?.payload?.shortText() ?: "暂无阅读进度",
+                            text = progress?.payload?.shortText() ?: "暂无阅读或观看进度",
                             style = MaterialTheme.typography.bodySmall,
                         )
                         FilledTonalButton(
