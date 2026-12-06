@@ -30,9 +30,10 @@ class CriticalNavigationSmokeTest {
             "CopyACGN did not become visible after launch."
         }
 
-        // The toolbar icon exposes its label as contentDescription, not text.
+        // The Icon child owns contentDescription while its parent owns click handling,
+        // so do not require clickability on the same accessibility node.
         onElement(ELEMENT_TIMEOUT_MS) {
-            isClickable && contentDescription?.toString() == SEARCH_CONTENT_DESCRIPTION
+            contentDescription?.toString() == SEARCH_CONTENT_DESCRIPTION
         }.click()
 
         // Verify the destination title and that an editable text field exists.
@@ -49,15 +50,16 @@ class CriticalNavigationSmokeTest {
             "CopyACGN did not become visible after launch."
         }
 
-        // Open My/Profile from the bottom navigation.
+        // NavigationBarItem's Text child carries the label, while the item parent
+        // handles clicks; clicking the text node still clicks the same visual item.
         onElement(ELEMENT_TIMEOUT_MS) {
-            isClickable && textAsString() == PROFILE_TAB_LABEL
+            textAsString() == PROFILE_TAB_LABEL
         }.click()
 
         // Profile is a LazyColumn; scroll to the Network Toolbox action.
         onElement(ELEMENT_TIMEOUT_MS) { isScrollable }
             .scrollToElement(Direction.DOWN, ELEMENT_TIMEOUT_MS) {
-                isClickable && textAsString() == OPEN_NETWORK_TOOLBOX_LABEL
+                textAsString() == OPEN_NETWORK_TOOLBOX_LABEL
             }
             .click()
 
