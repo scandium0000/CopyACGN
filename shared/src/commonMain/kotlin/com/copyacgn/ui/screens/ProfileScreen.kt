@@ -7,8 +7,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.copyacgn.domain.model.ContentType
 import com.copyacgn.domain.model.ProviderId
 import com.copyacgn.domain.provider.ProviderCapability
+import com.copyacgn.ui.components.displayName
 import com.copyacgn.ui.state.AppUiState
 
 @Composable
@@ -34,7 +36,15 @@ fun ProfileScreen(state: AppUiState, onSelectTheme: (Boolean?) -> Unit, onSelect
         } }
         item { InfoCard("当前数据源") {
             Text(state.providerDisplayName)
+            Text(
+                "内容分支：${state.providerSupportedTypes.joinToString(" / ") { it.displayName() }}",
+                style = MaterialTheme.typography.bodySmall,
+            )
             Text(state.providerCapabilities.joinToString(" · ") { it.displayName() }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (ContentType.ANIME !in state.providerSupportedTypes) Text(
+                "动漫是独立分支，但当前数据源不提供动漫目录或播放。离线 Fixtures 可用于验证动漫详情与剧集结构。",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         } }
         item { InfoCard("存储状态") {
             Text("书架和阅读进度目前保存在内存中。")

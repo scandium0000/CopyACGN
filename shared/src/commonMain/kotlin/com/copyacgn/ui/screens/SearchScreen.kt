@@ -36,6 +36,7 @@ import com.copyacgn.ui.components.EmptyState
 import com.copyacgn.ui.components.ErrorBanner
 import com.copyacgn.ui.components.LoadingState
 import com.copyacgn.ui.components.WorkCard
+import com.copyacgn.ui.components.displayName
 import com.copyacgn.ui.state.AppUiState
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -79,14 +80,26 @@ fun SearchScreen(
                 keyboardActions = KeyboardActions(onSearch = { onSearch() }),
             )
             Spacer(Modifier.height(12.dp))
-            ContentTypeFilter(selectedType = state.selectedType, onSelect = onSelectType)
+            ContentTypeFilter(
+                selectedType = state.selectedType,
+                onSelect = onSelectType,
+                supportedTypes = state.providerSupportedTypes,
+            )
             Spacer(Modifier.height(8.dp))
             state.errorMessage?.let { ErrorBanner(message = it, onRetry = onSearch) }
             when {
+                !state.supportsSelectedType -> EmptyState(
+                    title = "当前数据源不支持搜索该分支",
+                    subtitle = if (state.selectedType == ContentType.ANIME) {
+                        "动漫目录与播放由独立 Provider 提供；当前云端漫画源不会收到动漫搜索请求。"
+                    } else {
+                        "请选择当前数据源支持的内容类型。"
+                    },
+                )
                 state.isSearching -> LoadingState()
                 !state.hasSearched -> EmptyState(
-                    title = "搜索离线目录",
-                    subtitle = "试试 Star、Mystery 或 CopyACGN Fixtures。",
+                    title = "搜索${state.selectedType?.displayName() ?: "全部作品"}",
+                    subtitle = "输入书名、作者或关键词。搜索范围取决于当前数据源能力。",
                 )
                 state.searchResults.isEmpty() -> EmptyState(
                     title = "没有找到作品",

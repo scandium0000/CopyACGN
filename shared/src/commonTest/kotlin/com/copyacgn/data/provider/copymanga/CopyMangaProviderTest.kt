@@ -2,6 +2,7 @@ package com.copyacgn.data.provider.copymanga
 
 import com.copyacgn.domain.model.ContentId
 import com.copyacgn.domain.model.ContentStructure
+import com.copyacgn.domain.model.ContentType
 import com.copyacgn.domain.provider.PageRequest
 import com.copyacgn.domain.provider.ProviderException
 import io.ktor.client.HttpClient
@@ -13,6 +14,12 @@ import kotlin.test.*
 import kotlinx.coroutines.test.runTest
 
 class CopyMangaProviderTest {
+    @Test fun descriptorDeclaresOnlyMangaAndLightNovelSupport() {
+        val provider = CopyMangaProvider(HttpClient(MockEngine { error("No request expected") })) { 0L }
+        assertEquals(setOf(ContentType.MANGA, ContentType.LIGHT_NOVEL), provider.descriptor.supportedTypes)
+        assertFalse(provider.descriptor.supports(ContentType.ANIME))
+        provider.close()
+    }
     @Test fun catalogSearchDetailAndStructureWorkThroughSharedContract() = runTest {
         val requestedPaths = mutableListOf<String>()
         val engine = MockEngine { request ->

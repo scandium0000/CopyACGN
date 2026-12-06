@@ -68,4 +68,31 @@ class AppControllerTest {
         controller.openSearch(); controller.navigateBack(); assertEquals(AppDestination.Main, controller.state.value.destination)
         assertNull(controller.state.value.detail)
     }
+    @Test fun animeIsAnIndependentBrowsableBranchWithEpisodeStructure() = runTest {
+        val controller = AppController(CoroutineScope(UnconfinedTestDispatcher(testScheduler))); advanceUntilIdle()
+        controller.selectType(ContentType.ANIME)
+        assertEquals(listOf(MockCatalogFixture.anime.summary.id), controller.state.value.visibleCatalog.map { it.id })
+        assertTrue(controller.state.value.supportsSelectedType)
+        controller.openWork(MockCatalogFixture.anime.summary.id); advanceUntilIdle()
+        val structure = assertIs<com.copyacgn.domain.model.ContentStructure.Anime>(controller.state.value.detail?.structure)
+        assertEquals(2, structure.episodes.size)
+        assertEquals(listOf("Departure", "Above the Clouds"), structure.episodes.map { it.title })
+    }
+    @Test fun unsupportedAnimeSearchDoesNotCallProviderSearch() = runTest {
+        val provider = MockProvider(supportedTypes = setOf(ContentType.MANGA, ContentType.LIGHT_NOVEL))
+        val controller = AppController(
+            CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+            listOf(provider),
+        )
+        advanceUntilIdle()
+        controller.selectType(ContentType.ANIME)
+        controller.openSearch()
+        controller.updateQuery("Sky")
+        controller.submitSearch(); advanceUntilIdle()
+        assertFalse(controller.state.value.supportsSelectedType)
+        assertTrue(controller.state.value.hasSearched)
+        assertFalse(controller.state.value.isSearching)
+        assertTrue(controller.state.value.searchResults.isEmpty())
+        assertNull(controller.state.value.errorMessage)
+    }
 }
