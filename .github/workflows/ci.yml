@@ -55,8 +55,8 @@ jobs:
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" --list 2>/dev/null | grep "android-37" | grep -v "sources" | head -40 || true
           # Pre-install the system image and build-tools so the emulator-runner
           # (which derives package names from api-level) finds them already present.
-          echo "=== Pre-installing API 37.2 system image and build-tools ==="
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "system-images;android-37.2;google_apis;x86_64" || echo "system-image preinstall failed, emulator-runner will retry"
+          echo "=== Pre-installing API 37.0 system image and build-tools ==="
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "system-images;android-37.0;google_apis;x86_64" || echo "system-image preinstall failed, emulator-runner will retry"
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "build-tools;37.0.0" || echo "build-tools preinstall failed, emulator-runner will retry"
 
       - name: Verify Shared Tests and Android/Desktop Builds
@@ -79,7 +79,7 @@ jobs:
       - name: Run Android UI smoke tests on API 37 emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: "37.2"
+          api-level: "37.0"
           target: google_apis
           arch: x86_64
           profile: pixel_7_pro
