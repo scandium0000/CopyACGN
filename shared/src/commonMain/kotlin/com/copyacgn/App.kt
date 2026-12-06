@@ -388,6 +388,7 @@ private fun MainScaffold(
                     onSelectTheme = controller::setDarkThemeOverride,
                     onSelectProvider = onSelectProvider,
                     onOpenNetworkToolbox = onOpenNetworkToolbox,
+                    onOpenLibrary = { onNavigateTab(AppTab.LIBRARY) },
                 )
                 else -> if (state.isCatalogLoading && state.catalog.isEmpty()) {
                     LoadingState()
