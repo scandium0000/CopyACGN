@@ -83,7 +83,7 @@ class ProviderNetworkProbeTest {
         val probe = ProviderNetworkProbe(
             HttpClient(MockEngine {
                 respond(
-                    "{}",
+                    "{}".padEnd(300_000),
                     headers = headersOf(
                         HttpHeaders.ContentType to listOf("application/json"),
                         HttpHeaders.ContentLength to listOf("300000"),

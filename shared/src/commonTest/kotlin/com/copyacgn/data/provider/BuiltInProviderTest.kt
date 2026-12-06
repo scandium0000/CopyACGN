@@ -52,29 +52,29 @@ class BuiltInProviderTest {
     }
 
     @Test
-    fun combinedCatalogInterleavesBranchesAndResumesBothCursors() = runTest {
+    fun combinedCatalogInterleavesBranchesAndFinishesAnimeAfterOnePage() = runTest {
         val copyRequests = mutableListOf<String>()
         val animeRequests = mutableListOf<String>()
         val provider = provider(copyRequests, animeRequests)
 
+        // Yinghua exposes no verified server-side pagination, so only its first page
+        // participates in the combined catalog; the cursor marks the anime branch done.
         val first = provider.catalog(PageRequest(limit = 3))
         assertEquals(
             listOf("copymanga:manga:star-library", "yinghua:anime:71106", "copymanga:novel:moon-index"),
             first.items.map { it.id.value },
         )
         assertNotNull(first.nextCursor)
+        assertTrue(first.nextCursor!!.contains("a=-"))
+
+        // Second page: the anime branch is done, only CopyManga resumes its cursor.
         val second = provider.catalog(PageRequest(limit = 3, cursor = first.nextCursor))
-        assertEquals(
-            listOf("copymanga:manga:second-comic", "yinghua:anime:64368"),
-            second.items.map { it.id.value },
-        )
-        assertNotNull(second.nextCursor)
-        val third = provider.catalog(PageRequest(limit = 3, cursor = second.nextCursor))
-        assertEquals(listOf("yinghua:anime:70000"), third.items.map { it.id.value })
-        assertNull(third.nextCursor)
-        assertEquals(6, (first.items + second.items + third.items).distinctBy { it.id }.size)
+        assertEquals(listOf("copymanga:manga:second-comic"), second.items.map { it.id.value })
+        assertNull(second.nextCursor)
+
+        assertEquals(4, (first.items + second.items).distinctBy { it.id }.size)
         assertTrue(copyRequests.all { it.startsWith("/api/") })
-        assertEquals(listOf("/", "/", "/"), animeRequests)
+        assertEquals(listOf("/"), animeRequests)
         provider.close()
     }
 
