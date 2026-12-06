@@ -25,7 +25,7 @@ fun ProfileScreen(state: AppUiState, onSelectTheme: (Boolean?) -> Unit, onSelect
         }
         item { InfoCard("数据源") {
             state.availableProviders.forEach { provider ->
-                FilterChip(provider.id == state.currentProviderId, { onSelectProvider(provider.id) }, Modifier.fillMaxWidth(), label = { Text(provider.displayName) })
+                FilterChip(provider.id == state.currentProviderId, { onSelectProvider(provider.id) }, modifier = Modifier.fillMaxWidth(), label = { Text(provider.displayName) })
             }
             if (state.currentProviderId.value != "mock") Text(
                 "实验适配器仅使用公开元数据，不包含登录、支付或阅读正文。节点可用性以实际请求为准；正式默认启用前仍需内容权利与条款审查。",
@@ -49,8 +49,7 @@ fun ProfileScreen(state: AppUiState, onSelectTheme: (Boolean?) -> Unit, onSelect
 @Composable
 private fun InfoCard(title: String, content: @Composable () -> Unit) {
     Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        content()
+        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold); content()
     } }
 }
 private fun ProviderCapability.displayName() = when (this) {

@@ -28,7 +28,6 @@ class CopyMangaProvider(
     private val network = CloudNetwork(client, health, clock)
     private val detailCacheMutex = Mutex()
     private val detailCache = mutableMapOf<ContentId, CacheEntry>()
-
     override suspend fun catalog(request: PageRequest): Page<WorkSummary> = combinedPage(request) { type, offset, limit ->
         when (type) {
             ContentType.MANGA -> fetchMangaPage("/api/v3/comics", mapOf("free_type" to "1", "ordering" to "-popular"), null, offset, limit)
@@ -62,7 +61,6 @@ class CopyMangaProvider(
     }
     override suspend fun contentStructure(contentId: ContentId): ContentStructure = workDetail(contentId).structure
     fun close() { client.close() }
-
     private suspend fun loadDetail(contentId: ContentId): WorkDetail {
         val reference = parseContentId(contentId)
         return when (reference.type) {
@@ -77,7 +75,7 @@ class CopyMangaProvider(
         val chapters = fetchMangaChapters(reference.pathWord, metadata.chapterGroup).map {
             Chapter(ChapterId(it.id), it.title, number = it.index + 1)
         }
-        return WorkDetail(metadata.summary, metadata.description, metadata.tags, metadata.status, ContentStructure.Manga(chapters))
+        return WorkDetail(metadata.summary, metadata.description, metadata.tags, metadata.status, ContentStructure.Manga(chapters = chapters))
     }
     private suspend fun loadNovelDetail(reference: ExternalReference): WorkDetail = coroutineScope {
         val detailDeferred = async { apiGet("/api/v3/book/${reference.pathWord}") }
@@ -103,16 +101,13 @@ class CopyMangaProvider(
             var offset = 0
             var total = Int.MAX_VALUE
             while (offset < total) {
-                if (all.size >= MAX_CHAPTERS || offset / CHAPTER_PAGE_SIZE >= MAX_CHAPTER_PAGES) {
-                    throw ProviderException(ProviderException.Reason.INVALID_DATA, "漫画目录超过当前安全上限。")
-                }
+                if (all.size >= MAX_CHAPTERS || offset / CHAPTER_PAGE_SIZE >= MAX_CHAPTER_PAGES) throw ProviderException(ProviderException.Reason.INVALID_DATA, "漫画目录超过当前安全上限。")
                 val results = network.getJson(channel, "/api/v3/comic/$pathWord/group/$group/chapters", mapOf(
                     "platform" to "3", "limit" to CHAPTER_PAGE_SIZE.toString(), "offset" to offset.toString(),
                 ), CopyMangaJsonParser::unwrapResults)
                 val batch = CopyMangaJsonParser.parseMangaChapters(results)
                 if (batch.total > MAX_CHAPTERS) throw ProviderException(ProviderException.Reason.INVALID_DATA, "漫画目录超过当前安全上限。")
-                all += batch.items
-                total = batch.total
+                all += batch.items; total = batch.total
                 if (batch.items.isEmpty()) {
                     if (offset < total) throw ProviderException(ProviderException.Reason.INVALID_DATA, "漫画目录在全部章节返回前出现了异常空页。")
                     break
@@ -132,32 +127,24 @@ class CopyMangaProvider(
         network.getJson(channel, path, parameters, CopyMangaJsonParser::unwrapResults)
     }
     private suspend fun apiGet(path: String, parameters: Map<String, String> = emptyMap()) = network.getJson(
-        CopyMangaEndpoints.apiChannel, path,
-        if ("platform" in parameters) parameters else parameters + ("platform" to "3"),
-        CopyMangaJsonParser::unwrapResults,
+        CopyMangaEndpoints.apiChannel, path, if ("platform" in parameters) parameters else parameters + ("platform" to "3"), CopyMangaJsonParser::unwrapResults,
     )
     private suspend fun combinedPage(request: PageRequest, loader: suspend (ContentType, Int, Int) -> CopyPage): Page<WorkSummary> = coroutineScope {
         val cursor = parseCompositeCursor(request.cursor)
         val mangaDeferred = async { loader(ContentType.MANGA, cursor.mangaOffset, request.limit) }
         val novelDeferred = async { loader(ContentType.LIGHT_NOVEL, cursor.novelOffset, request.limit) }
-        val manga = mangaDeferred.await()
-        val novel = novelDeferred.await()
-        val items = mutableListOf<WorkSummary>()
-        var mangaConsumed = 0
-        var novelConsumed = 0
+        val manga = mangaDeferred.await(); val novel = novelDeferred.await()
+        val items = mutableListOf<WorkSummary>(); var mangaConsumed = 0; var novelConsumed = 0
         while (items.size < request.limit && (mangaConsumed < manga.items.size || novelConsumed < novel.items.size)) {
             if (mangaConsumed < manga.items.size && items.size < request.limit) items += manga.items[mangaConsumed++]
             if (novelConsumed < novel.items.size && items.size < request.limit) items += novel.items[novelConsumed++]
         }
-        val nextManga = cursor.mangaOffset + mangaConsumed
-        val nextNovel = cursor.novelOffset + novelConsumed
+        val nextManga = cursor.mangaOffset + mangaConsumed; val nextNovel = cursor.novelOffset + novelConsumed
         Page(items.distinctBy { it.id }, if ((nextManga < manga.total || nextNovel < novel.total) && items.isNotEmpty()) "$nextManga:$nextNovel" else null)
     }
     private fun parseCompositeCursor(raw: String?): CompositeCursor {
         if (raw == null) return CompositeCursor()
-        val parts = raw.split(':')
-        val manga = parts.getOrNull(0)?.toIntOrNull()
-        val novel = parts.getOrNull(1)?.toIntOrNull()
+        val parts = raw.split(':'); val manga = parts.getOrNull(0)?.toIntOrNull(); val novel = parts.getOrNull(1)?.toIntOrNull()
         if (parts.size != 2 || manga == null || novel == null || manga < 0 || novel < 0) throw ProviderException(ProviderException.Reason.INVALID_DATA, "云端分页游标无效。")
         return CompositeCursor(manga, novel)
     }
@@ -165,8 +152,7 @@ class CopyMangaProvider(
         val parts = contentId.value.split(':', limit = 3)
         if (parts.size != 3 || parts[0] != PROVIDER_ID.value) throw ProviderException(ProviderException.Reason.NOT_FOUND, "作品不属于当前云端 Provider。")
         val type = when (parts[1]) { "manga" -> ContentType.MANGA; "novel" -> ContentType.LIGHT_NOVEL; else -> throw ProviderException(ProviderException.Reason.NOT_FOUND, "云端作品类型无效。") }
-        requireSafeSegment(parts[2], "work ID")
-        return ExternalReference(type, parts[2])
+        requireSafeSegment(parts[2], "work ID"); return ExternalReference(type, parts[2])
     }
     private fun requireSafeSegment(value: String, label: String) {
         if (value.isBlank() || value.length > 128 || value.any { !it.isLetterOrDigit() && it != '-' && it != '_' }) throw ProviderException(ProviderException.Reason.INVALID_DATA, "$label 包含无效字符。")
@@ -181,8 +167,6 @@ class CopyMangaProvider(
         private const val CHAPTER_PAGE_SIZE = 100
         private const val MAX_CHAPTER_PAGES = 50
         private const val MAX_CHAPTERS = 5_000
-        private fun createDefaultClient() = HttpClient {
-            install(HttpTimeout) { requestTimeoutMillis = 10_000; connectTimeoutMillis = 5_000; socketTimeoutMillis = 8_000 }
-        }
+        private fun createDefaultClient() = HttpClient { install(HttpTimeout) { requestTimeoutMillis = 10_000; connectTimeoutMillis = 5_000; socketTimeoutMillis = 8_000 } }
     }
 }
