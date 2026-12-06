@@ -1,10 +1,15 @@
 package com.copyacgn
 
+import android.content.Intent
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.Direction
+import androidx.test.uiautomator.UiAutomatorTestScope
+import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.scrollToElement
 import androidx.test.uiautomator.textAsString
 import androidx.test.uiautomator.uiAutomator
+import java.io.ByteArrayOutputStream
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -13,72 +18,156 @@ import org.junit.runner.RunWith
  * previously crashed on physical devices.
  *
  * Each route has its own test so a failure in Search does not prevent the
- * Network Toolbox route from being tested. The tests launch the app directly
- * because this instrumentation runs in the target package process; calling
- * clearAppData() would issue `pm clear com.copyacgn` and kill the test itself.
+ * Network Toolbox route from being tested. The tests recreate the activity
+ * task without clearing app data: `pm clear com.copyacgn` would kill this
+ * instrumentation because it runs in the target package process.
  *
- * These tests verify launch, navigation and the presence of editable fields.
- * They intentionally do not execute external network requests.
+ * These tests verify launch, navigation and the expected editable fields.
+ * They do not trigger searches or Provider network diagnostics.
  */
 @RunWith(AndroidJUnit4::class)
 class CriticalNavigationSmokeTest {
 
     @Test
     fun searchRouteOpensAndShowsItsInputField() = uiAutomator {
-        startApp(APP_PACKAGE)
-        check(waitForAppToBeVisible(APP_PACKAGE, APP_VISIBLE_TIMEOUT_MS)) {
-            "CopyACGN did not become visible after launch."
+        launchHome()
+
+        clickAppElement("search action") {
+            contentDescription?.toString() == SEARCH_CONTENT_DESCRIPTION
         }
 
-        // The Icon child owns contentDescription while its parent owns click handling,
-        // so do not require clickability on the same accessibility node.
-        onElement(ELEMENT_TIMEOUT_MS) {
-            contentDescription?.toString() == SEARCH_CONTENT_DESCRIPTION
-        }.click()
-
-        // Verify the destination title and that an editable text field exists.
-        onElement(ELEMENT_TIMEOUT_MS) {
+        findAppElement("search screen title") {
             textAsString() == SEARCH_SCREEN_TITLE
         }
-        onElement(ELEMENT_TIMEOUT_MS) { isEditable }
+        findAppElement("search query input") { isEditable }
     }
 
     @Test
     fun networkToolboxRouteOpensAndShowsItsUrlField() = uiAutomator {
-        startApp(APP_PACKAGE)
-        check(waitForAppToBeVisible(APP_PACKAGE, APP_VISIBLE_TIMEOUT_MS)) {
-            "CopyACGN did not become visible after launch."
+        launchHome()
+
+        clickAppElement("profile tab") {
+            textAsString() == PROFILE_TAB_LABEL
+        }
+        findAppElement("profile screen title") {
+            textAsString() == PROFILE_TAB_LABEL
         }
 
-        // NavigationBarItem's Text child carries the label, while the item parent
-        // handles clicks; clicking the text node still clicks the same visual item.
-        onElement(ELEMENT_TIMEOUT_MS) {
-            textAsString() == PROFILE_TAB_LABEL
-        }.click()
+        scrollProfileToNetworkToolbox()
+        clickAppElement("open Network Toolbox button") {
+            textAsString() == OPEN_NETWORK_TOOLBOX_LABEL
+        }
 
-        // Profile is a LazyColumn; scroll to the Network Toolbox action.
-        onElement(ELEMENT_TIMEOUT_MS) { isScrollable }
-            .scrollToElement(Direction.DOWN, ELEMENT_TIMEOUT_MS) {
-                textAsString() == OPEN_NETWORK_TOOLBOX_LABEL
-            }
-            .click()
-
-        // NetworkToolboxScreen loads its in-memory profile asynchronously.
-        onElement(ELEMENT_TIMEOUT_MS) {
+        findAppElement("Network Toolbox data-source card") {
             textAsString() == NETWORK_TOOLBOX_CARD_TITLE
         }
-        onElement(ELEMENT_TIMEOUT_MS) { isEditable }
+        // The in-memory profile loads asynchronously; its value identifies the
+        // API URL field rather than accepting any editable node on the screen.
+        findAppElement("Bangumi API Base URL input") {
+            isEditable && textAsString() == BANGUMI_API_BASE_URL
+        }
+    }
+
+    private fun UiAutomatorTestScope.launchHome() {
+        // A launcher intent alone may resume the destination left by the other
+        // test. CLEAR_TASK recreates only the activity task, not the test process.
+        startApp(
+            APP_PACKAGE,
+            listOf(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+        )
+        check(waitForAppToBeVisible(APP_PACKAGE, APP_VISIBLE_TIMEOUT_MS)) {
+            "CopyACGN did not become visible after launch.\n${windowDiagnostics()}"
+        }
+        findAppElement("home screen title") { textAsString() == HOME_SCREEN_TITLE }
+    }
+
+    private fun UiAutomatorTestScope.findAppElement(
+        description: String,
+        predicate: AccessibilityNodeInfo.() -> Boolean,
+    ): UiObject2 = try {
+        onElement(ELEMENT_TIMEOUT_MS) { isInApp() && predicate() }
+    } catch (error: RuntimeException) {
+        throw AssertionError(
+            "Could not find $description in CopyACGN.\n${windowDiagnostics()}",
+            error,
+        )
+    }
+
+    private fun UiAutomatorTestScope.clickAppElement(
+        description: String,
+        predicate: AccessibilityNodeInfo.() -> Boolean,
+    ) {
+        val element = findAppElement(description, predicate)
+        val clickable = element.closestClickable()
+        check(clickable != null) {
+            "Found $description, but neither it nor an ancestor is clickable.\n" +
+                windowDiagnostics()
+        }
+        try {
+            clickable.click()
+        } catch (error: RuntimeException) {
+            throw AssertionError(
+                "Could not click $description.\n${windowDiagnostics()}",
+                error,
+            )
+        }
+    }
+
+    private fun UiAutomatorTestScope.scrollProfileToNetworkToolbox() {
+        val scrollContainers = onElements(ELEMENT_TIMEOUT_MS) {
+            isInApp() && isScrollable
+        }
+        check(scrollContainers.size == 1) {
+            "Expected one Profile scroll container, found ${scrollContainers.size}.\n" +
+                windowDiagnostics()
+        }
+        try {
+            scrollContainers.single().scrollToElement(Direction.DOWN, ELEMENT_TIMEOUT_MS) {
+                isInApp() && textAsString() == OPEN_NETWORK_TOOLBOX_LABEL
+            }
+        } catch (error: RuntimeException) {
+            throw AssertionError(
+                "Could not scroll Profile to the Network Toolbox action.\n" +
+                    windowDiagnostics(),
+                error,
+            )
+        }
+    }
+
+    private fun UiObject2.closestClickable(): UiObject2? =
+        generateSequence(this) { it.parent }.firstOrNull { it.isClickable }
+
+    private fun AccessibilityNodeInfo.isInApp(): Boolean =
+        packageName?.toString() == APP_PACKAGE
+
+    private fun UiAutomatorTestScope.windowDiagnostics(): String = try {
+        val output = ByteArrayOutputStream()
+        device.dumpWindowHierarchy(output)
+        val hierarchy = output.toString("UTF-8")
+        val suffix = if (hierarchy.length > MAX_DIAGNOSTIC_CHARS) {
+            "\n... hierarchy truncated ..."
+        } else {
+            ""
+        }
+        "Current window package: ${device.currentPackageName}\n" +
+            hierarchy.take(MAX_DIAGNOSTIC_CHARS) + suffix
+    } catch (error: Exception) {
+        "Current window package: ${device.currentPackageName}\n" +
+            "Window hierarchy dump failed: $error"
     }
 
     private companion object {
         const val APP_PACKAGE = "com.copyacgn"
         const val APP_VISIBLE_TIMEOUT_MS = 15_000L
         const val ELEMENT_TIMEOUT_MS = 20_000L
+        const val MAX_DIAGNOSTIC_CHARS = 30_000
 
+        const val HOME_SCREEN_TITLE = "CopyACGN"
         const val SEARCH_CONTENT_DESCRIPTION = "搜索"
         const val SEARCH_SCREEN_TITLE = "搜索作品"
         const val PROFILE_TAB_LABEL = "我的"
         const val OPEN_NETWORK_TOOLBOX_LABEL = "打开网络工具箱"
         const val NETWORK_TOOLBOX_CARD_TITLE = "网络与数据源"
+        const val BANGUMI_API_BASE_URL = "https://api.bgm.tv"
     }
 }
