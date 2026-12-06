@@ -23,6 +23,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -32,6 +33,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -99,6 +104,11 @@ private fun DetailContent(
     val work = detail.summary
     val inLibrary = work.id in state.libraryIds
     val pinned = state.library.firstOrNull { it.contentId == work.id }?.pinned == true
+    var reverseOrder by rememberSaveable(work.id.value) { mutableStateOf(false) }
+    val orderedChapters = detail.structure.chapters.let { if (reverseOrder) it.asReversed() else it }
+    val orderedEpisodes = (detail.structure as? ContentStructure.Anime)?.episodes
+        ?.let { if (reverseOrder) it.asReversed() else it }
+        .orEmpty()
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
@@ -179,20 +189,32 @@ private fun DetailContent(
             }
         }
         item {
-            Text(
-                text = if (detail.structure is ContentStructure.Anime) "剧集" else "目录",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-            )
+            val count = if (detail.structure is ContentStructure.Anime) orderedEpisodes.size else orderedChapters.size
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "${if (detail.structure is ContentStructure.Anime) "剧集" else "目录"}（$count）",
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                if (count > 1) {
+                    FilterChip(
+                        selected = reverseOrder,
+                        onClick = { reverseOrder = !reverseOrder },
+                        label = { Text(if (reverseOrder) "倒序" else "正序") },
+                    )
+                }
+            }
         }
-        when (val structure = detail.structure) {
-            is ContentStructure.Anime -> items(structure.episodes) { episode ->
+        if (detail.structure is ContentStructure.Anime) {
+            items(orderedEpisodes, key = { it.id.value }) { episode ->
                 StructureRow(
                     title = "${episode.number?.let { "第 $it 集 · " } ?: ""}${episode.title}",
                     subtitle = episode.durationMs?.let { "时长 ${it / 60_000} 分钟" } ?: "单集",
                 )
             }
-            else -> items(structure.chapters) { chapter ->
+        } else {
+            items(orderedChapters, key = { it.id.value }) { chapter ->
                 StructureRow(
                     title = "${chapter.number?.let { "第 $it 话 · " } ?: ""}${chapter.title}",
                     subtitle = chapter.volumeId?.value ?: work.type.displayName(),
@@ -201,7 +223,11 @@ private fun DetailContent(
         }
         item {
             Text(
-                text = "当前展示 Provider 目录。正文、漫画页面和播放能力将在对应内容 Provider 接入后开放。",
+                text = if (detail.structure is ContentStructure.Anime) {
+                    "当前展示动漫目录与剧集结构。播放源需要独立 Provider、内容权利审查和播放能力验证。"
+                } else {
+                    "当前展示 Provider 目录。正文和漫画页面将在 C2 阅读器阶段接入。"
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
