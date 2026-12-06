@@ -39,7 +39,24 @@ fun App() {
 @Composable
 private fun MainScaffold(controller: AppController, state: AppUiState) {
     Scaffold(topBar = {
-        TopAppBar(title = { Text(if (state.selectedTab == AppTab.HOME) "CopyACGN" else state.selectedTab.label) }, actions = {
+        TopAppBar(title = {
+            Column {
+                Text(if (state.selectedTab == AppTab.HOME) "CopyACGN" else state.selectedTab.label)
+                if (state.selectedTab == AppTab.HOME) {
+                    Text(
+                        state.providerDisplayName,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }, actions = {
+            if (state.selectedTab in setOf(AppTab.HOME, AppTab.CATEGORY, AppTab.RANK)) {
+                IconButton(onClick = controller::refreshCatalog, enabled = !state.isCatalogLoading) {
+                    Icon(Icons.Rounded.Refresh, "刷新目录")
+                }
+            }
             IconButton(onClick = controller::openSearch) { Icon(Icons.Rounded.Search, "搜索") }
         })
     }, bottomBar = {
@@ -51,7 +68,12 @@ private fun MainScaffold(controller: AppController, state: AppUiState) {
             state.errorMessage?.let { ErrorBanner(it, controller::refreshCatalog) }
             when {
                 state.isCatalogLoading && state.catalog.isEmpty() -> LoadingState()
-                state.selectedTab == AppTab.LIBRARY -> LibraryScreen(state, { controller.openWork(it.id) }, controller::setPinned)
+                state.selectedTab == AppTab.LIBRARY -> LibraryScreen(
+                    state,
+                    { controller.openWork(it.id) },
+                    controller::setPinned,
+                    controller::selectType,
+                )
                 state.selectedTab == AppTab.PROFILE -> ProfileScreen(state, controller::setDarkThemeOverride, controller::selectProvider)
                 else -> CollectionContent(state, { controller.openWork(it.id) }, controller::selectType)
             }

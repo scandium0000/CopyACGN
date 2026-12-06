@@ -20,10 +20,15 @@ class CopyMangaProvider(
     private val client: HttpClient = createDefaultClient(),
     private val clock: () -> Long = { Clock.System.now().toEpochMilliseconds() },
 ) : CatalogProvider, SearchProvider, WorkDetailProvider, ContentStructureProvider {
-    override val descriptor = ProviderDescriptor(PROVIDER_ID, "云端漫画与轻小说（实验）", setOf(
-        ProviderCapability.CATALOG, ProviderCapability.SEARCH,
-        ProviderCapability.WORK_DETAIL, ProviderCapability.CONTENT_STRUCTURE,
-    ))
+    override val descriptor = ProviderDescriptor(
+        id = PROVIDER_ID,
+        displayName = "云端漫画与轻小说（实验）",
+        capabilities = setOf(
+            ProviderCapability.CATALOG, ProviderCapability.SEARCH,
+            ProviderCapability.WORK_DETAIL, ProviderCapability.CONTENT_STRUCTURE,
+        ),
+        supportedTypes = setOf(ContentType.MANGA, ContentType.LIGHT_NOVEL),
+    )
     private val health = NodeHealthTracker(clock)
     private val network = CloudNetwork(client, health, clock)
     private val detailCacheMutex = Mutex()
