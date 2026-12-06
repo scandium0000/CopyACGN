@@ -48,8 +48,13 @@ class CategoryController(
     val state: StateFlow<CategoryUiState> = _state.asStateFlow()
     private var requestJob: Job? = null
     private var generation = 0L
+    private var sessionProviderId: ProviderId? = null
 
+    /** Idempotent across tab restoration; only a Provider change starts a new session. */
     fun beginSession() {
+        val providerId = currentProviderId()
+        if (sessionProviderId == providerId) return
+        sessionProviderId = providerId
         cancelRequest()
         val supported = supportedTypes()
         _state.value = CategoryUiState(
@@ -59,7 +64,11 @@ class CategoryController(
         load(reset = true)
     }
 
-    fun close() = cancelRequest()
+    /** Called only when the owning App scope is disposed, not when a tab is temporarily hidden. */
+    fun close() {
+        cancelRequest()
+        _state.update { it.copy(isLoading = false, isLoadingMore = false) }
+    }
 
     fun selectType(type: ContentType?) {
         if (type != null && type !in supportedTypes()) return
@@ -115,11 +124,7 @@ class CategoryController(
         requestJob?.cancel()
         requestJob = scope.launch {
             _state.update {
-                it.copy(
-                    isLoading = reset,
-                    isLoadingMore = !reset,
-                    errorMessage = null,
-                )
+                it.copy(isLoading = reset, isLoadingMore = !reset, errorMessage = null)
             }
             try {
                 val providerId = currentProviderId()

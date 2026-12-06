@@ -6,7 +6,6 @@ import com.copyacgn.domain.model.ContentType
 import com.copyacgn.domain.model.ContentId
 import com.copyacgn.domain.model.ProviderId
 import com.copyacgn.domain.model.WorkSummary
-import com.copyacgn.domain.provider.CatalogFilter
 import com.copyacgn.domain.provider.FilterDimension
 import com.copyacgn.domain.provider.FilterGroup
 import com.copyacgn.domain.provider.FilterOption
@@ -15,17 +14,19 @@ import com.copyacgn.domain.provider.FilterSelectionMode
 import com.copyacgn.domain.provider.FilterTarget
 import com.copyacgn.domain.provider.Page
 import com.copyacgn.domain.provider.PageRequest
-import com.copyacgn.domain.provider.Provider
 import com.copyacgn.domain.provider.ProviderCapability
 import com.copyacgn.domain.provider.ProviderDescriptor
 import com.copyacgn.domain.provider.ProviderFilterOptions
 import com.copyacgn.domain.provider.SearchProvider
 import com.copyacgn.domain.provider.ProviderRegistry
 import com.copyacgn.ui.state.SearchController
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -100,6 +101,59 @@ class SearchControllerTest {
         assertTrue(controller.state.value.results.isEmpty())
         assertFalse(controller.state.value.hasSearched)
     }
+
+    @Test
+    fun closeCancelsAnInFlightSearchWhenAppScopeIsDisposed() = runTest {
+        val providerId = ProviderId("route-close-test")
+        val started = CompletableDeferred<Unit>()
+        val cancelled = CompletableDeferred<Unit>()
+        val provider = object : SearchProvider, FilterOptionsProvider {
+            override val descriptor = ProviderDescriptor(
+                providerId,
+                "Route close test",
+                setOf(ProviderCapability.SEARCH, ProviderCapability.FILTER_OPTIONS),
+                setOf(ContentType.ANIME),
+            )
+
+            override suspend fun filterOptions(contentType: ContentType) = ProviderFilterOptions(
+                providerId,
+                contentType,
+                emptyList(),
+                setOf(FilterTarget.SEARCH),
+            )
+
+            override suspend fun search(query: String, request: PageRequest): Page<WorkSummary> {
+                started.complete(Unit)
+                try {
+                    awaitCancellation()
+                } finally {
+                    cancelled.complete(Unit)
+                }
+            }
+        }
+        val controller = SearchController(
+            scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+            catalogRepository = ProviderCatalogRepository(ProviderRegistry(listOf(provider))),
+            currentProviderId = { providerId },
+            supportedTypes = { provider.descriptor.supportedTypes },
+            initialSelectedType = { ContentType.ANIME },
+        )
+
+        controller.beginSession()
+        controller.updateQuery("anime")
+        controller.submitSearch()
+        runCurrent()
+        assertTrue(started.isCompleted)
+        assertTrue(controller.state.value.isLoading)
+
+        controller.close()
+        runCurrent()
+
+        assertTrue(cancelled.isCompleted)
+        assertFalse(controller.state.value.isLoading)
+        assertFalse(controller.state.value.isLoadingMore)
+    }
+
     @Test
     fun changedSearchFiltersCannotAppendUsingTheOldCursor() = runTest {
         val requests = mutableListOf<PageRequest>()
@@ -151,6 +205,63 @@ class SearchControllerTest {
         assertEquals(null, requests.last().cursor, "Applying filters must start a fresh result set.")
         assertEquals(setOf("x"), requests.last().filters.values(FilterDimension.GENRE))
         assertFalse(controller.state.value.hasUnappliedFilters)
+    }
+    @Test
+    fun closeCancelsAnInFlightLoadMoreRequest() = runTest {
+        val providerId = ProviderId("route-close-page-test")
+        val started = CompletableDeferred<Unit>()
+        val cancelled = CompletableDeferred<Unit>()
+        var requestCount = 0
+        val provider = object : SearchProvider {
+            override val descriptor = ProviderDescriptor(
+                providerId,
+                "Route close pagination test",
+                setOf(ProviderCapability.SEARCH),
+                setOf(ContentType.ANIME),
+            )
+
+            override suspend fun search(query: String, request: PageRequest): Page<WorkSummary> {
+                requestCount++
+                if (request.cursor != null) {
+                    started.complete(Unit)
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        cancelled.complete(Unit)
+                    }
+                }
+                return Page(
+                    listOf(WorkSummary(ContentId("route-close-page-test:anime:first"), ContentType.ANIME, title = "First")),
+                    nextCursor = "next-page",
+                )
+            }
+        }
+        val controller = SearchController(
+            scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+            catalogRepository = ProviderCatalogRepository(ProviderRegistry(listOf(provider))),
+            currentProviderId = { providerId },
+            supportedTypes = { provider.descriptor.supportedTypes },
+            initialSelectedType = { ContentType.ANIME },
+        )
+
+        controller.beginSession()
+        controller.updateQuery("anime")
+        controller.submitSearch()
+        advanceUntilIdle()
+        assertEquals(1, requestCount)
+        assertEquals("next-page", controller.state.value.nextCursor)
+
+        controller.loadMore()
+        runCurrent()
+        assertTrue(started.isCompleted)
+        assertTrue(controller.state.value.isLoadingMore)
+
+        controller.close()
+        runCurrent()
+
+        assertTrue(cancelled.isCompleted)
+        assertFalse(controller.state.value.isLoading)
+        assertFalse(controller.state.value.isLoadingMore)
     }
 
 }

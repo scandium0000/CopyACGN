@@ -3,13 +3,13 @@ package com.copyacgn.ui.state
 import com.copyacgn.domain.model.ContentType
 import com.copyacgn.domain.model.ProviderId
 import com.copyacgn.domain.model.WorkSummary
-import com.copyacgn.domain.provider.PageRequest
 import com.copyacgn.domain.provider.CatalogFilter
 import com.copyacgn.domain.provider.FilterDimension
 import com.copyacgn.domain.provider.FilterSelectionMode
 import com.copyacgn.domain.provider.FilterTarget
-import com.copyacgn.domain.provider.ProviderFilterOptions
+import com.copyacgn.domain.provider.PageRequest
 import com.copyacgn.domain.provider.ProviderException
+import com.copyacgn.domain.provider.ProviderFilterOptions
 import com.copyacgn.domain.repository.CatalogRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -20,7 +20,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/** State owned only by the search destination. */
+/** Search state is scoped to the App navigation flow and survives temporary destination removal. */
 data class SearchUiState(
     val query: String = "",
     val selectedType: ContentType? = null,
@@ -73,6 +73,12 @@ class SearchController(
             selectedType = initialSelectedType()?.takeIf { it in supported },
             supportedTypes = supported,
         )
+    }
+
+    /** Cancels outstanding work when the owning App scope is disposed. */
+    fun close() {
+        cancelPendingSearch()
+        _state.update { it.copy(isLoading = false, isLoadingMore = false) }
     }
 
     fun updateQuery(query: String) {

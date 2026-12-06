@@ -1,37 +1,96 @@
 package com.copyacgn
 
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.List
-import androidx.compose.material.icons.rounded.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
+import com.copyacgn.data.network.ProviderNetworkProbe
 import com.copyacgn.data.provider.BuiltInProvider
 import com.copyacgn.data.provider.MockProvider
 import com.copyacgn.data.provider.bangumi.BangumiProvider
-import com.copyacgn.data.network.ProviderNetworkProbe
 import com.copyacgn.data.repository.InMemoryProviderNetworkSettingsRepository
+import com.copyacgn.domain.model.ContentId
+import com.copyacgn.domain.model.ProviderId
 import com.copyacgn.ui.components.ErrorBanner
 import com.copyacgn.ui.components.LoadingState
-import com.copyacgn.ui.screens.*
-import com.copyacgn.ui.state.*
+import com.copyacgn.ui.screens.CategoryScreen
+import com.copyacgn.ui.screens.CollectionContent
+import com.copyacgn.ui.screens.DetailScreen
+import com.copyacgn.ui.screens.LibraryScreen
+import com.copyacgn.ui.screens.NetworkToolboxScreen
+import com.copyacgn.ui.screens.ProfileScreen
+import com.copyacgn.ui.screens.SearchScreen
+import com.copyacgn.ui.state.AppController
+import com.copyacgn.ui.state.AppDestination
+import com.copyacgn.ui.state.AppTab
+import com.copyacgn.ui.state.AppUiState
+import com.copyacgn.ui.state.CategoryController
+import com.copyacgn.ui.state.CategoryUiState
+import com.copyacgn.ui.state.NetworkToolboxController
+import com.copyacgn.ui.state.NetworkToolboxUiState
+import com.copyacgn.ui.state.SearchController
 import com.copyacgn.ui.theme.CopyAcgnTheme
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
+import kotlinx.serialization.Serializable
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
+
+/** Top-level destinations are independent navigation entries, as in Copycopy's root graph. */
+@Serializable data object HomeRoute
+@Serializable data object CategoryRoute
+@Serializable data object RankRoute
+@Serializable data object LibraryRoute
+@Serializable data object ProfileRoute
+@Serializable data object SearchRoute
+@Serializable data class DetailRoute(val contentId: String)
+@Serializable data object NetworkToolboxRoute
 
 @OptIn(ExperimentalTime::class)
 @Composable
 fun App() {
     val scope = rememberCoroutineScope()
+    val navController = rememberNavController()
+
     val builtInProvider = remember { BuiltInProvider() }
     val networkSettingsRepository = remember {
         InMemoryProviderNetworkSettingsRepository(listOf(BangumiProvider.defaultProfile()))
     }
-    val bangumiProvider = remember(networkSettingsRepository) { BangumiProvider(networkSettingsRepository) }
+    val bangumiProvider = remember(networkSettingsRepository) {
+        BangumiProvider(networkSettingsRepository)
+    }
     val probeClient = remember {
         HttpClient {
             followRedirects = false
@@ -49,88 +108,229 @@ fun App() {
     val networkController = remember(networkSettingsRepository, networkProbe) {
         NetworkToolboxController(scope, networkSettingsRepository, networkProbe)
     }
-    val controller = remember { AppController(scope, listOf(builtInProvider, MockProvider(), bangumiProvider)) }
-    val searchController = remember(controller) { controller.newSearchController(scope) }
+    val controller = remember {
+        AppController(scope, listOf(builtInProvider, MockProvider(), bangumiProvider))
+    }
     val categoryController = remember(controller) { controller.newCategoryController(scope) }
-    val categoryState by categoryController.state.collectAsState()
+    // Search state belongs to the app/navigation flow, not to the Search composable's
+    // temporary composition lifetime. This preserves it while Detail is on top.
+    val searchController = remember(controller) { controller.newSearchController(scope) }
+
+    LaunchedEffect(searchController) {
+        // Also initialize Provider capabilities when Navigation restores Search after process recreation.
+        searchController.beginSession()
+    }
+
     val state by controller.state.collectAsState()
-    val searchState by searchController.state.collectAsState()
+    val categoryState by categoryController.state.collectAsState()
     val networkState by networkController.state.collectAsState()
 
-    DisposableEffect(builtInProvider, bangumiProvider, probeClient, networkController, categoryController) {
+    DisposableEffect(
+        builtInProvider,
+        bangumiProvider,
+        probeClient,
+        networkController,
+        categoryController,
+        searchController,
+    ) {
         onDispose {
             builtInProvider.close()
             bangumiProvider.close()
             networkController.close()
             categoryController.close()
+            searchController.close()
             probeClient.close()
         }
     }
 
     CopyAcgnTheme(darkThemeOverride = state.darkThemeOverride) {
         Surface(modifier = Modifier.fillMaxSize()) {
-            when (val destination = state.destination) {
-                AppDestination.Main -> MainScaffold(
-                    controller = controller,
-                    state = state,
-                    onOpenSearch = {
-                        searchController.beginSession()
-                        controller.openSearch()
-                    },
-                    networkState = networkState,
-                    networkController = networkController,
-                    categoryState = categoryState,
-                    categoryController = categoryController,
-                )
-                AppDestination.Search -> SearchScreen(
-                    state = searchState,
-                    onBack = {
-                        searchController.endSession()
-                        controller.navigateBack()
-                    },
-                    onQueryChange = searchController::updateQuery,
-                    onSearch = searchController::submitSearch,
-                    onLoadMore = searchController::loadMore,
-                    onSelectType = searchController::selectType,
-                    onToggleFilter = searchController::toggleFilter,
-                    onApplyFilters = searchController::applyFilters,
-                    onOpenWork = {
-                        searchController.endSession()
-                        controller.openWork(it.id)
-                    },
-                )
-                is AppDestination.Detail -> DetailScreen(
-                    state = state,
-                    onBack = controller::navigateBack,
-                    onToggleLibrary = controller::toggleCurrentLibraryEntry,
-                    onTogglePinned = {
-                        controller.setPinned(destination.contentId, !isPinned(state, destination))
-                    },
-                    onRetry = { controller.openWork(destination.contentId) },
-                )
+            NavHost(
+                navController = navController,
+                startDestination = HomeRoute,
+            ) {
+                composable<HomeRoute> {
+                    MainTabDestination(
+                        selectedTab = AppTab.HOME,
+                        controller = controller,
+                        state = state,
+                        navController = navController,
+                        categoryState = categoryState,
+                        categoryController = categoryController,
+                        searchController = searchController,
+                    )
+                }
+                composable<CategoryRoute> {
+                    MainTabDestination(
+                        selectedTab = AppTab.CATEGORY,
+                        controller = controller,
+                        state = state,
+                        navController = navController,
+                        categoryState = categoryState,
+                        categoryController = categoryController,
+                        searchController = searchController,
+                    )
+                }
+                composable<RankRoute> {
+                    MainTabDestination(
+                        selectedTab = AppTab.RANK,
+                        controller = controller,
+                        state = state,
+                        navController = navController,
+                        categoryState = categoryState,
+                        categoryController = categoryController,
+                        searchController = searchController,
+                    )
+                }
+                composable<LibraryRoute> {
+                    MainTabDestination(
+                        selectedTab = AppTab.LIBRARY,
+                        controller = controller,
+                        state = state,
+                        navController = navController,
+                        categoryState = categoryState,
+                        categoryController = categoryController,
+                        searchController = searchController,
+                    )
+                }
+                composable<ProfileRoute> {
+                    MainTabDestination(
+                        selectedTab = AppTab.PROFILE,
+                        controller = controller,
+                        state = state,
+                        navController = navController,
+                        categoryState = categoryState,
+                        categoryController = categoryController,
+                        searchController = searchController,
+                    )
+                }
+                composable<SearchRoute> {
+                    val searchState by searchController.state.collectAsState()
+                    SearchScreen(
+                        state = searchState,
+                        onBack = { navController.popBackStack() },
+                        onQueryChange = searchController::updateQuery,
+                        onSearch = searchController::submitSearch,
+                        onLoadMore = searchController::loadMore,
+                        onSelectType = searchController::selectType,
+                        onToggleFilter = searchController::toggleFilter,
+                        onApplyFilters = searchController::applyFilters,
+                        onOpenWork = { work ->
+                            controller.openWork(work.id)
+                            navController.navigate(DetailRoute(work.id.value))
+                        },
+                    )
+                }
+                composable<DetailRoute> { entry ->
+                    val route = entry.toRoute<DetailRoute>()
+                    val contentId = ContentId(route.contentId)
+                    LaunchedEffect(contentId, state.detail?.summary?.id, state.isDetailLoading, state.errorMessage) {
+                        val detailMatchesRoute = state.detail?.summary?.id == contentId
+                        if (!detailMatchesRoute && !state.isDetailLoading && state.errorMessage == null) {
+                            controller.openWork(contentId)
+                        }
+                    }
+                    DisposableEffect(contentId) {
+                        onDispose {
+                            // A removed Detail entry may clean only the detail it owns.
+                            if (controller.state.value.destination == AppDestination.Detail(contentId)) {
+                                controller.navigateBack()
+                            }
+                        }
+                    }
+                    DetailScreen(
+                        state = state,
+                        onBack = { navController.popBackStack() },
+                        onToggleLibrary = controller::toggleCurrentLibraryEntry,
+                        onTogglePinned = {
+                            val pinned = state.library.firstOrNull { it.contentId == contentId }?.pinned == true
+                            controller.setPinned(contentId, !pinned)
+                        },
+                        onRetry = { controller.openWork(contentId) },
+                    )
+                }
+                composable<NetworkToolboxRoute> {
+                    NetworkToolboxScreen(
+                        state = networkState,
+                        controller = networkController,
+                        onBack = { navController.popBackStack() },
+                    )
+                }
             }
         }
     }
 }
 
+@Composable
+private fun MainTabDestination(
+    selectedTab: AppTab,
+    controller: AppController,
+    state: AppUiState,
+    navController: NavHostController,
+    categoryState: CategoryUiState,
+    categoryController: CategoryController,
+    searchController: SearchController,
+) {
+    LaunchedEffect(selectedTab) {
+        controller.selectTab(selectedTab)
+    }
+    // Route identity is authoritative while the shared controller state catches up.
+    val tabState = if (
+        state.selectedTab == selectedTab && state.destination == AppDestination.Main
+    ) state else state.copy(
+        destination = AppDestination.Main,
+        selectedTab = selectedTab,
+        errorMessage = null,
+    )
+    MainScaffold(
+        selectedTab = selectedTab,
+        controller = controller,
+        state = tabState,
+        onOpenSearch = {
+            searchController.beginSession()
+            navController.navigate(SearchRoute)
+        },
+        onNavigateTab = { navController.navigateToTab(it) },
+        onOpenDetail = { workId ->
+            controller.openWork(workId)
+            navController.navigate(DetailRoute(workId.value))
+        },
+        onOpenNetworkToolbox = { navController.navigate(NetworkToolboxRoute) },
+        categoryState = categoryState,
+        categoryController = categoryController,
+        onSelectProvider = { providerId ->
+            if (providerId != state.currentProviderId) {
+                controller.selectProvider(providerId)
+                navController.navigate(HomeRoute) {
+                    popUpTo(navController.graph.findStartDestination().id) { saveState = false }
+                    launchSingleTop = true
+                }
+            }
+        },
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MainScaffold(
+    selectedTab: AppTab,
     controller: AppController,
     state: AppUiState,
     onOpenSearch: () -> Unit,
-    networkState: NetworkToolboxUiState,
-    networkController: NetworkToolboxController,
+    onNavigateTab: (AppTab) -> Unit,
+    onOpenDetail: (ContentId) -> Unit,
+    onOpenNetworkToolbox: () -> Unit,
     categoryState: CategoryUiState,
     categoryController: CategoryController,
+    onSelectProvider: (ProviderId) -> Unit,
 ) {
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
                     Column {
-                        Text(if (state.selectedTab == AppTab.HOME) "CopyACGN" else state.selectedTab.label)
-                        if (state.selectedTab == AppTab.HOME) {
+                        Text(if (selectedTab == AppTab.HOME) "CopyACGN" else selectedTab.label)
+                        if (selectedTab == AppTab.HOME) {
                             Text(
                                 state.providerDisplayName,
                                 style = MaterialTheme.typography.labelSmall,
@@ -141,7 +341,7 @@ private fun MainScaffold(
                     }
                 },
                 actions = {
-                    if (state.selectedTab in setOf(AppTab.HOME, AppTab.CATEGORY, AppTab.RANK)) {
+                    if (selectedTab in setOf(AppTab.HOME, AppTab.CATEGORY, AppTab.RANK)) {
                         IconButton(
                             onClick = controller::refreshCatalog,
                             enabled = !state.isCatalogLoading,
@@ -159,8 +359,8 @@ private fun MainScaffold(
             NavigationBar {
                 AppTab.entries.forEach { tab ->
                     NavigationBarItem(
-                        selected = state.selectedTab == tab,
-                        onClick = { controller.selectTab(tab) },
+                        selected = selectedTab == tab,
+                        onClick = { onNavigateTab(tab) },
                         icon = { Icon(tab.icon(), tab.label) },
                         label = { Text(tab.label) },
                     )
@@ -170,37 +370,54 @@ private fun MainScaffold(
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             state.errorMessage?.let { ErrorBanner(it, controller::refreshCatalog) }
-            when {
-                state.selectedTab == AppTab.CATEGORY -> CategoryScreen(
+            when (selectedTab) {
+                AppTab.CATEGORY -> CategoryScreen(
                     state = categoryState,
                     providerId = state.currentProviderId,
                     controller = categoryController,
-                    onOpenWork = {
-                        categoryController.close()
-                        controller.openWork(it.id)
-                    },
+                    onOpenWork = { onOpenDetail(it.id) },
                 )
-                state.isCatalogLoading && state.catalog.isEmpty() -> LoadingState()
-                state.selectedTab == AppTab.LIBRARY -> LibraryScreen(
-                    state,
-                    { controller.openWork(it.id) },
-                    controller::setPinned,
-                    controller::selectType,
+                AppTab.LIBRARY -> LibraryScreen(
+                    state = state,
+                    onOpenWork = { onOpenDetail(it.id) },
+                    onSetPinned = controller::setPinned,
+                    onSelectType = controller::selectType,
                 )
-                state.selectedTab == AppTab.PROFILE -> ProfileScreen(
-                    state,
-                    controller::setDarkThemeOverride,
-                    controller::selectProvider,
-                    networkState,
-                    networkController,
+                AppTab.PROFILE -> ProfileScreen(
+                    state = state,
+                    onSelectTheme = controller::setDarkThemeOverride,
+                    onSelectProvider = onSelectProvider,
+                    onOpenNetworkToolbox = onOpenNetworkToolbox,
                 )
-                else -> CollectionContent(
-                    state,
-                    { controller.openWork(it.id) },
-                    controller::selectType,
-                )
+                else -> if (state.isCatalogLoading && state.catalog.isEmpty()) {
+                    LoadingState()
+                } else {
+                    CollectionContent(
+                        state = state,
+                        onOpenWork = { onOpenDetail(it.id) },
+                        onSelectType = controller::selectType,
+                    )
+                }
             }
         }
+    }
+}
+
+private fun NavHostController.navigateToTab(tab: AppTab) {
+    when (tab) {
+        AppTab.HOME -> navigateToMainTab(HomeRoute)
+        AppTab.CATEGORY -> navigateToMainTab(CategoryRoute)
+        AppTab.RANK -> navigateToMainTab(RankRoute)
+        AppTab.LIBRARY -> navigateToMainTab(LibraryRoute)
+        AppTab.PROFILE -> navigateToMainTab(ProfileRoute)
+    }
+}
+
+private inline fun <reified T : Any> NavHostController.navigateToMainTab(route: T) {
+    navigate(route) {
+        popUpTo(graph.findStartDestination().id) { saveState = true }
+        launchSingleTop = true
+        restoreState = true
     }
 }
 
@@ -211,6 +428,3 @@ private fun AppTab.icon(): ImageVector = when (this) {
     AppTab.LIBRARY -> Icons.Rounded.Favorite
     AppTab.PROFILE -> Icons.Rounded.Person
 }
-
-private fun isPinned(state: AppUiState, destination: AppDestination.Detail): Boolean =
-    state.library.firstOrNull { it.contentId == destination.contentId }?.pinned == true

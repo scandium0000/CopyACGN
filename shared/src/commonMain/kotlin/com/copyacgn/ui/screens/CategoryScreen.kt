@@ -18,7 +18,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -39,11 +38,9 @@ fun CategoryScreen(
     controller: CategoryController,
     onOpenWork: (com.copyacgn.domain.model.WorkSummary) -> Unit,
 ) {
+    // CategoryController is App-scoped. beginSession is idempotent for the same Provider,
+    // so tab restoration retains filters/results instead of resetting them.
     LaunchedEffect(controller, providerId) { controller.beginSession() }
-    DisposableEffect(controller) {
-        onDispose { controller.close() }
-    }
-    val current = state
 
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -59,20 +56,20 @@ fun CategoryScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             FilterChip(
-                selected = current.selectedType == null,
+                selected = state.selectedType == null,
                 onClick = { controller.selectType(null) },
                 label = { Text("全部") },
             )
             ContentType.entries.forEach { type ->
                 FilterChip(
-                    selected = current.selectedType == type,
+                    selected = state.selectedType == type,
                     onClick = { controller.selectType(type) },
-                    enabled = type in current.supportedTypes,
+                    enabled = type in state.supportedTypes,
                     label = { Text(type.displayName()) },
                 )
             }
         }
-        if (current.selectedType == null && current.supportedTypes.size > 1) {
+        if (state.selectedType == null && state.supportedTypes.size > 1) {
             Text(
                 "先选择漫画、轻小说或动漫；各内容类型的题材与排序规则不同。",
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
@@ -80,7 +77,7 @@ fun CategoryScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        current.filterOptions?.groups?.forEach { group ->
+        state.filterOptions?.groups?.forEach { group ->
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
                 Text(group.label, style = MaterialTheme.typography.labelLarge)
                 Row(
@@ -89,7 +86,7 @@ fun CategoryScreen(
                 ) {
                     group.options.forEach { option ->
                         FilterChip(
-                            selected = option.value in current.selectedFilters[group.dimension].orEmpty(),
+                            selected = option.value in state.selectedFilters[group.dimension].orEmpty(),
                             onClick = { controller.toggleFilter(group.dimension, option.value) },
                             label = { Text(option.label + (option.count?.let { " ($it)" } ?: "")) },
                         )
@@ -97,25 +94,25 @@ fun CategoryScreen(
                 }
             }
         }
-        if (current.filterOptions?.groups?.isNotEmpty() == true) {
+        if (state.filterOptions?.groups?.isNotEmpty() == true) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.End) {
                 Button(onClick = controller::applyFilters) { Text("应用筛选") }
             }
         }
         Spacer(Modifier.height(4.dp))
         when {
-            current.isLoading && current.results.isEmpty() -> LoadingState(Modifier.fillMaxWidth().weight(1f))
-            current.errorMessage != null && current.results.isEmpty() -> ErrorBanner(
-                message = current.errorMessage,
+            state.isLoading && state.results.isEmpty() -> LoadingState(Modifier.fillMaxWidth().weight(1f))
+            state.errorMessage != null && state.results.isEmpty() -> ErrorBanner(
+                message = state.errorMessage,
                 onRetry = controller::retry,
             )
-            current.results.isEmpty() -> Column(Modifier.fillMaxWidth().weight(1f)) {
+            state.results.isEmpty() -> Column(Modifier.fillMaxWidth().weight(1f)) {
                 EmptyState(
                     title = "当前目录没有可显示的作品",
                     subtitle = "切换内容类型，或尝试加载下一页。",
                     modifier = Modifier.fillMaxWidth().weight(1f),
                 )
-                if (current.nextCursor != null && !current.hasUnappliedFilters) {
+                if (state.nextCursor != null && !state.hasUnappliedFilters) {
                     Button(onClick = controller::loadMore, modifier = Modifier.fillMaxWidth().padding(16.dp)) {
                         Text("继续加载")
                     }
@@ -126,15 +123,15 @@ fun CategoryScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                if (current.errorMessage != null) {
-                    item { ErrorBanner(current.errorMessage, controller::retry) }
+                if (state.errorMessage != null) {
+                    item { ErrorBanner(state.errorMessage, controller::retry) }
                 }
-                items(current.results, key = { it.id.value }) { work ->
+                items(state.results, key = { it.id.value }) { work ->
                     WorkCard(work = work, onClick = { onOpenWork(work) }, modifier = Modifier.fillMaxWidth())
                 }
-                if (current.isLoadingMore) {
+                if (state.isLoadingMore) {
                     item { LoadingState(Modifier.fillMaxWidth().height(64.dp)) }
-                } else if (current.nextCursor != null && !current.hasUnappliedFilters) {
+                } else if (state.nextCursor != null && !state.hasUnappliedFilters) {
                     item {
                         Button(onClick = controller::loadMore, modifier = Modifier.fillMaxWidth()) {
                             Text("加载更多")

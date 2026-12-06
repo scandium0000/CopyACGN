@@ -23,9 +23,11 @@ data class NetworkToolboxUiState(
     val selectedProviderId: ProviderId? = null,
     val profile: ProviderNetworkProfile? = null,
     val apiBaseUrlDraft: String = "",
+    val isLoading: Boolean = false,
     val isSaving: Boolean = false,
     val isTesting: Boolean = false,
     val results: List<HostProbeResult> = emptyList(),
+    val loadErrorMessage: String? = null,
     val errorMessage: String? = null,
     val infoMessage: String? = null,
     val platformCapabilities: NetworkPlatformCapabilities = NetworkPlatformCapabilities(
@@ -54,39 +56,56 @@ class NetworkToolboxController(
     val state: StateFlow<NetworkToolboxUiState> = _state.asStateFlow()
     private var loadJob: Job? = null
     private var operationJob: Job? = null
+    private var loadGeneration = 0L
+    private var operationGeneration = 0L
 
     fun load() {
+        val generation = ++loadGeneration
         loadJob?.cancel()
         loadJob = scope.launch {
+            _state.update { it.copy(isLoading = true, loadErrorMessage = null, errorMessage = null) }
             try {
                 val profiles = repository.getAll()
+                if (generation != loadGeneration) return@launch
                 val selected = _state.value.selectedProviderId
                     ?.let { id -> profiles.firstOrNull { it.providerId == id } }
                     ?: profiles.firstOrNull()
-                _state.value = _state.value.copy(
-                    profiles = profiles,
-                    selectedProviderId = selected?.providerId,
-                    profile = selected,
-                    apiBaseUrlDraft = selected?.apiBaseUrl.orEmpty(),
-                    errorMessage = null,
-                )
+                _state.update { current ->
+                    current.copy(
+                        profiles = profiles,
+                        selectedProviderId = selected?.providerId,
+                        profile = selected,
+                        apiBaseUrlDraft = selected?.apiBaseUrl.orEmpty(),
+                        isLoading = false,
+                        loadErrorMessage = null,
+                        errorMessage = null,
+                    )
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Throwable) {
-                _state.update { it.copy(errorMessage = failure.message ?: "无法读取网络配置。") }
+                if (generation == loadGeneration) {
+                    _state.update {
+                        it.copy(
+                            isLoading = false,
+                            loadErrorMessage = failure.message ?: "无法读取网络配置。",
+                        )
+                    }
+                }
             }
         }
     }
 
     fun selectProvider(providerId: ProviderId) {
         val profile = _state.value.profiles.firstOrNull { it.providerId == providerId } ?: return
-        operationJob?.cancel()
+        cancelOperation()
         _state.update {
             it.copy(
                 selectedProviderId = providerId,
                 profile = profile,
                 apiBaseUrlDraft = profile.apiBaseUrl,
                 results = emptyList(),
+                loadErrorMessage = null,
                 errorMessage = null,
                 infoMessage = null,
                 isSaving = false,
@@ -113,18 +132,23 @@ class NetworkToolboxController(
 
     fun save() {
         val profile = draftProfile() ?: return
-        operationJob?.cancel()
+        cancelOperation()
+        val generation = operationGeneration
         operationJob = scope.launch {
-            _state.update { it.copy(isSaving = true, errorMessage = null, infoMessage = null) }
+            _state.update {
+                it.copy(isSaving = true, isTesting = false, errorMessage = null, infoMessage = null)
+            }
             try {
                 val validated = ProviderNetworkProfileValidator.validate(profile)
                 repository.save(validated)
                 val profiles = repository.getAll()
+                if (generation != operationGeneration) return@launch
                 _state.update {
                     it.copy(
                         profiles = profiles,
                         profile = validated,
                         apiBaseUrlDraft = validated.apiBaseUrl,
+                        loadErrorMessage = null,
                         isSaving = false,
                         infoMessage = "已保存。后续请求会读取该 Provider 的新端点。",
                     )
@@ -132,31 +156,52 @@ class NetworkToolboxController(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Throwable) {
-                _state.update { it.copy(isSaving = false, errorMessage = failure.message ?: "网络配置校验失败。") }
+                if (generation == operationGeneration) {
+                    _state.update { it.copy(isSaving = false, errorMessage = failure.message ?: "网络配置校验失败。") }
+                }
             }
         }
     }
 
     fun test() {
         val profile = draftProfile() ?: return
-        operationJob?.cancel()
+        cancelOperation()
+        val generation = operationGeneration
         operationJob = scope.launch {
-            _state.update { it.copy(isTesting = true, results = emptyList(), errorMessage = null, infoMessage = null) }
+            _state.update {
+                it.copy(isTesting = true, isSaving = false, results = emptyList(), errorMessage = null, infoMessage = null)
+            }
             try {
                 val validated = ProviderNetworkProfileValidator.validate(profile)
                 val results = probe.probe(validated)
-                _state.update { it.copy(isTesting = false, results = results) }
+                if (generation == operationGeneration) {
+                    _state.update { it.copy(isTesting = false, results = results) }
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Throwable) {
-                _state.update { it.copy(isTesting = false, errorMessage = failure.message ?: "连接诊断失败。") }
+                if (generation == operationGeneration) {
+                    _state.update { it.copy(isTesting = false, errorMessage = failure.message ?: "连接诊断失败。") }
+                }
             }
         }
     }
 
+    /** Cancel route-owned work and synchronously clear all transient busy flags. */
     fun close() {
+        loadGeneration++
         loadJob?.cancel()
+        loadJob = null
+        cancelOperation()
+        _state.update {
+            it.copy(isLoading = false, isSaving = false, isTesting = false)
+        }
+    }
+
+    private fun cancelOperation() {
+        operationGeneration++
         operationJob?.cancel()
+        operationJob = null
     }
 
     private fun draftProfile(): ProviderNetworkProfile? {
