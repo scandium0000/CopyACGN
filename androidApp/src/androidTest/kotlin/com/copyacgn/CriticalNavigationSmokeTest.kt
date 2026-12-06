@@ -13,8 +13,9 @@ import org.junit.runner.RunWith
  * previously crashed on physical devices.
  *
  * Each route has its own test so a failure in Search does not prevent the
- * Network Toolbox route from being tested. App data is reset before each test
- * to avoid navigation state leaking between test methods.
+ * Network Toolbox route from being tested. The tests launch the app directly
+ * because this instrumentation runs in the target package process; calling
+ * clearAppData() would issue `pm clear com.copyacgn` and kill the test itself.
  *
  * These tests verify launch, navigation and the presence of editable fields.
  * They intentionally do not execute external network requests.
@@ -24,7 +25,6 @@ class CriticalNavigationSmokeTest {
 
     @Test
     fun searchRouteOpensAndShowsItsInputField() = uiAutomator {
-        clearAppData()
         startApp(APP_PACKAGE)
         check(waitForAppToBeVisible(APP_PACKAGE, APP_VISIBLE_TIMEOUT_MS)) {
             "CopyACGN did not become visible after launch."
@@ -44,7 +44,6 @@ class CriticalNavigationSmokeTest {
 
     @Test
     fun networkToolboxRouteOpensAndShowsItsUrlField() = uiAutomator {
-        clearAppData()
         startApp(APP_PACKAGE)
         check(waitForAppToBeVisible(APP_PACKAGE, APP_VISIBLE_TIMEOUT_MS)) {
             "CopyACGN did not become visible after launch."

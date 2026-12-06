@@ -88,13 +88,30 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
           script: |
             set +e
+            CI_ARTIFACTS="${GITHUB_WORKSPACE}/ci-artifacts"
+            mkdir -p "$CI_ARTIFACTS"
+
+            # Capture logcat while tests run. A post-test dump can miss the crash when
+            # instrumentation itself is killed before diagnostics collection starts.
+            logcat_pid=""
+            if adb logcat -c; then
+              adb logcat -v threadtime > "$CI_ARTIFACTS/android-emulator-logcat.txt" 2>&1 &
+              logcat_pid=$!
+            fi
+
             ./gradlew --no-daemon :androidApp:connectedDebugAndroidTest --stacktrace
             test_status=$?
 
-            # Collect diagnostics before the emulator runner shuts the emulator down.
-            mkdir -p build/ci-artifacts
-            adb logcat -d -v threadtime > build/ci-artifacts/android-emulator-logcat.txt 2>&1
-            adb shell dumpsys activity activities > build/ci-artifacts/android-activity-state.txt 2>&1 || true
+            sleep 2
+            if [ -n "$logcat_pid" ]; then
+              kill "$logcat_pid" 2>/dev/null || true
+              wait "$logcat_pid" 2>/dev/null || true
+            fi
+
+            # Collect crash-buffer/dropbox/activity state before the emulator shuts down.
+            adb logcat -b crash -d -v threadtime > "$CI_ARTIFACTS/android-crash-buffer.txt" 2>&1 || true
+            adb shell dumpsys dropbox --print > "$CI_ARTIFACTS/android-dropbox.txt" 2>&1 || true
+            adb shell dumpsys activity activities > "$CI_ARTIFACTS/android-activity-state.txt" 2>&1 || true
 
             exit "$test_status"
 
@@ -106,7 +123,7 @@ jobs:
           path: |
             androidApp/build/reports/androidTests/connected/**
             androidApp/build/outputs/androidTest-results/connected/**
-            build/ci-artifacts/**
+            ci-artifacts/**
           if-no-files-found: warn
           retention-days: 14
 
