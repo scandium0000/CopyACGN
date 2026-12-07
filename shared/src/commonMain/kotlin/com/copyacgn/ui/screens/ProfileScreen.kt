@@ -15,7 +15,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -117,7 +116,7 @@ fun ProfileScreen(
                 ProfileActionRow(
                     title = "主题设置",
                     subtitle = "跟随系统、浅色与深色模式",
-                    icon = { Icon(Icons.Rounded.Palette, contentDescription = null) },
+                    icon = { Text("◐", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary) },
                     onClick = onOpenAppearance,
                 )
             }
