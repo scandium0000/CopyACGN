@@ -42,6 +42,8 @@ import com.copyacgn.data.provider.BuiltInProvider
 import com.copyacgn.data.provider.MockProvider
 import com.copyacgn.data.provider.bangumi.BangumiProvider
 import com.copyacgn.data.repository.InMemoryProviderNetworkSettingsRepository
+import com.copyacgn.data.repository.SettingsLibraryRepository
+import com.copyacgn.data.repository.SettingsProgressRepository
 import com.copyacgn.domain.model.ContentId
 import com.copyacgn.domain.model.ContentType
 import com.copyacgn.domain.model.ProviderId
@@ -73,6 +75,7 @@ import com.copyacgn.ui.theme.CopyAcgnTheme
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
 import kotlinx.serialization.Serializable
+import com.russhwolf.settings.Settings
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
 
@@ -95,6 +98,10 @@ import kotlin.time.ExperimentalTime
 fun App() {
     val scope = rememberCoroutineScope()
     val navController = rememberNavController()
+
+    val localSettings = remember { Settings() }
+    val libraryRepository = remember(localSettings) { SettingsLibraryRepository(localSettings) }
+    val progressRepository = remember(localSettings) { SettingsProgressRepository(localSettings) }
 
     val networkSettingsRepository = remember {
         InMemoryProviderNetworkSettingsRepository(listOf(BangumiProvider.defaultProfile()))
@@ -120,13 +127,15 @@ fun App() {
     val networkController = remember(networkSettingsRepository, networkProbe) {
         NetworkToolboxController(scope, networkSettingsRepository, networkProbe)
     }
-    val controller = remember {
+    val controller = remember(libraryRepository, progressRepository) {
         // Home now loads manga, novels and anime through independent shelf requests.
         // The legacy mixed catalog is requested lazily for Rank and Library only.
         AppController(
             scope,
             listOf(builtInProvider, MockProvider(), bangumiProvider),
             autoLoadCatalog = false,
+            libraryRepository = libraryRepository,
+            progressRepository = progressRepository,
         )
     }
     val homeController = remember(controller) { controller.newHomeController(scope) }

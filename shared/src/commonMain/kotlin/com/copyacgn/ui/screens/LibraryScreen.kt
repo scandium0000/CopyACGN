@@ -42,6 +42,7 @@ import com.copyacgn.ui.components.EmptyState
 import com.copyacgn.ui.components.WorkCover
 import com.copyacgn.ui.components.displayName
 import com.copyacgn.ui.state.AppUiState
+import com.copyacgn.ui.state.resolveLibraryItems
 
 @Composable
 fun LibraryScreen(
@@ -50,12 +51,12 @@ fun LibraryScreen(
     onSetPinned: (ContentId, Boolean) -> Unit,
     onSelectType: (ContentType?) -> Unit,
 ) {
-    val worksById = state.visibleCatalog.associateBy { it.id }
-    val entries = state.library
-        .sortedWith(compareByDescending<com.copyacgn.domain.model.LibraryEntry> { it.pinned }.thenByDescending { it.addedAtEpochMs })
-        .mapNotNull { entry ->
-            worksById[entry.contentId]?.let { work -> Triple(entry, work, state.progress[entry.contentId]) }
-        }
+    val entries = resolveLibraryItems(
+        library = state.library,
+        catalog = state.catalog,
+        progress = state.progress,
+        selectedType = state.selectedType,
+    )
 
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = 94.dp),
@@ -94,18 +95,18 @@ fun LibraryScreen(
             item(span = { GridItemSpan(maxLineSpan) }) {
                 EmptyState(
                     title = if (state.library.isEmpty()) "书架还是空的" else "当前内容分支没有收藏",
-                    subtitle = "打开作品详情并选择“加入书架”，收藏就会显示在这里。书架目前仅保存在本次运行中。",
+                    subtitle = "打开作品详情并选择“加入书架”，收藏就会显示在这里。收藏内容会保存在此设备上。",
                     modifier = Modifier.fillMaxWidth().height(300.dp),
                 )
             }
         } else {
-            items(entries, key = { it.first.contentId.value }) { (entry, work, progress) ->
+            items(entries, key = { it.entry.contentId.value }) { item ->
                 LibraryWorkCard(
-                    work = work,
-                    isPinned = entry.pinned,
-                    progressText = progress?.payload?.shortText() ?: "暂无阅读或观看进度",
-                    onOpen = { onOpenWork(work) },
-                    onTogglePinned = { onSetPinned(work.id, !entry.pinned) },
+                    work = item.work,
+                    isPinned = item.entry.pinned,
+                    progressText = item.progress?.payload?.shortText() ?: "暂无阅读或观看进度",
+                    onOpen = { onOpenWork(item.work) },
+                    onTogglePinned = { onSetPinned(item.entry.contentId, !item.entry.pinned) },
                 )
             }
         }

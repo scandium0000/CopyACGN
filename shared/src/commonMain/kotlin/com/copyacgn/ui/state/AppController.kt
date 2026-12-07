@@ -64,11 +64,13 @@ class AppController(
         scope: CoroutineScope,
         providers: List<Provider>,
         autoLoadCatalog: Boolean = true,
+        libraryRepository: LibraryRepository = InMemoryLibraryRepository(),
+        progressRepository: ProgressRepository = InMemoryProgressRepository(),
     ) : this(
         scope,
         ProviderCatalogRepository(ProviderRegistry(providers)),
-        InMemoryLibraryRepository(),
-        InMemoryProgressRepository(),
+        libraryRepository,
+        progressRepository,
         ProviderRegistry(providers),
         providers.first().descriptor.id,
         autoLoadCatalog,
@@ -296,7 +298,8 @@ class AppController(
     }
 
     fun toggleCurrentLibraryEntry() {
-        val contentId = _state.value.detail?.summary?.id ?: return
+        val summary = _state.value.detail?.summary ?: return
+        val contentId = summary.id
         scope.launch {
             if (contentId in _state.value.libraryIds) {
                 libraryRepository.remove(contentId)
@@ -305,6 +308,7 @@ class AppController(
                     LibraryEntry(
                         contentId,
                         addedAtEpochMs = (_state.value.library.maxOfOrNull { it.addedAtEpochMs } ?: 0) + 1,
+                        summary = summary,
                     ),
                 )
             }
