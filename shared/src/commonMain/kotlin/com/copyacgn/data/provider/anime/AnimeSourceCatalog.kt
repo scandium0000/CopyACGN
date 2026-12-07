@@ -31,47 +31,25 @@ object AnimeSourceCatalog {
     const val OMOFUN_ID = "omofun"
     const val DEFAULT_SOURCE_ID = YINGHUA_ID
 
-    /**
-     * Metadata adapters registered by the app. The five newly added web sources
-     * currently use the same Sakura-layout HTML adapter; their live DOM contracts
-     * are not asserted by these registrations.
-     */
+    /** Only independently implemented adapters are exposed when registered by the app. */
     val selectableSources: List<AnimeSourceOption> = listOf(
         AnimeSourceOption(
             id = YINGHUA_ID,
             displayName = "樱花动漫",
             endpointLabel = "yinghuadongman.org.cn",
-            description = "公开网页目录、搜索、作品详情和分集结构；不提取播放地址。",
+            description = "独立 HTML 目录解析器；读取作品信息和分集名称，不提取播放地址。",
         ),
         AnimeSourceOption(
             id = AGE_ID,
             displayName = "AGE 动漫",
-            endpointLabel = "agedm.io",
-            description = "已注册；先复用樱花 HTML 目录模板，实际页面结构兼容性仍待运行验证；仅读取作品元数据和分集名称。",
-        ),
-        AnimeSourceOption(
-            id = GUGUFAN_ID,
-            displayName = "咕咕番",
-            endpointLabel = "gugu.fan",
-            description = "已注册；先复用樱花 HTML 目录模板，实际页面结构兼容性仍待运行验证；仅读取作品元数据和分集名称。",
-        ),
-        AnimeSourceOption(
-            id = DILIDILI_ID,
-            displayName = "嘀哩嘀哩",
-            endpointLabel = "dilidili.io",
-            description = "已注册；先复用樱花 HTML 目录模板，实际页面结构兼容性仍待运行验证；仅读取作品元数据和分集名称。",
-        ),
-        AnimeSourceOption(
-            id = CRCEF_ID,
-            displayName = "CRCEF",
-            endpointLabel = "crcef.com.cn",
-            description = "已注册；站点展示名暂以域名缩写标识，先复用樱花 HTML 目录模板，实际页面结构兼容性仍待运行验证。",
+            endpointLabel = "m.agedm.io · api.agedm.io",
+            description = "移动站前端 + 独立 JSON API 适配器；读取目录、搜索、详情和分集名称。",
         ),
         AnimeSourceOption(
             id = OMOFUN_ID,
             displayName = "OmoFun",
             endpointLabel = "omofun.in",
-            description = "已注册；先复用樱花 HTML 目录模板，实际页面结构兼容性仍待运行验证；仅读取作品元数据和分集名称。",
+            description = "独立 MacCMS 风格 HTML 解析器；读取作品信息和分集名称，不提取播放地址。",
         ),
         AnimeSourceOption(
             id = BANGUMI_ID,
@@ -86,6 +64,27 @@ object AnimeSourceCatalog {
 
     /** Sites not yet registered as selectable adapters. */
     val candidates: List<AnimeSourceCandidate> = listOf(
+        AnimeSourceCandidate(
+            id = GUGUFAN_ID,
+            displayName = "咕咕番",
+            domains = listOf("gugu.fan"),
+            status = "待独立适配",
+            detail = "已停用临时 Sakura 模板复用；需要独立确认页面结构和分页契约。",
+        ),
+        AnimeSourceCandidate(
+            id = DILIDILI_ID,
+            displayName = "嘀哩嘀哩",
+            domains = listOf("dilidili.io"),
+            status = "待独立适配",
+            detail = "已停用临时 Sakura 模板复用；需要重新验证目录结构与访问约束。",
+        ),
+        AnimeSourceCandidate(
+            id = CRCEF_ID,
+            displayName = "CRCEF",
+            domains = listOf("crcef.com.cn"),
+            status = "待独立适配",
+            detail = "已停用临时 Sakura 模板复用；需要独立确认站点身份和页面契约。",
+        ),
         AnimeSourceCandidate(
             id = "cycity",
             displayName = "次元城",

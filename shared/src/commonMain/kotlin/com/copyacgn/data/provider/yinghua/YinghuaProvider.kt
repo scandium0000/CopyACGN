@@ -28,9 +28,9 @@ import kotlin.time.ExperimentalTime
  * follow episode links, inspect player scripts, extract media URLs, send cookies,
  * or bypass access controls.
  *
- * The five newly registered sites use this adapter as a fast compatibility baseline.
- * A source whose public HTML does not match the Sakura layout fails closed with
- * INVALID_DATA instead of returning fabricated or partially guessed records.
+ * Production wiring uses this adapter only for Yinghua. A source whose public
+ * HTML does not match the Sakura layout fails closed with INVALID_DATA instead
+ * of returning fabricated or partially guessed records.
  */
 private data class AnimeSourceConfig(
     val sourceId: String,
@@ -58,7 +58,7 @@ class SakuraCompatibleAnimeProvider private constructor(
         clock,
     )
 
-    /** Configure a separately registered source while reusing the Sakura HTML template. */
+    /** Configure an explicit origin for isolated parser and routing tests. */
     constructor(
         sourceId: String,
         sourceName: String,

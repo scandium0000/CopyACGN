@@ -3,10 +3,11 @@ package com.copyacgn.data.provider
 import com.copyacgn.data.provider.anime.AnimeSourceCatalog
 import com.copyacgn.data.provider.anime.AnimeSourceOption
 import com.copyacgn.data.provider.anime.AnimeSourceSettingsStore
+import com.copyacgn.data.provider.age.AgeProvider
 import com.copyacgn.data.provider.bangumi.BangumiProvider
 import com.copyacgn.data.provider.copymanga.CopyMangaMirrorSettingsStore
 import com.copyacgn.data.provider.copymanga.CopyMangaProvider
-import com.copyacgn.data.provider.yinghua.SakuraCompatibleAnimeProvider
+import com.copyacgn.data.provider.omofun.OmoFunProvider
 import com.copyacgn.data.provider.yinghua.YinghuaProvider
 import com.copyacgn.domain.model.ContentId
 import com.copyacgn.domain.model.ContentStructure
@@ -363,29 +364,6 @@ class BuiltInProvider(
 }
 
 private fun defaultAnimeProviders(): Map<String, BuiltInAnimeProvider> = listOf(
-    SakuraCompatibleAnimeProvider(
-        sourceId = AnimeSourceCatalog.AGE_ID,
-        sourceName = "AGE 动漫",
-        baseUrl = "https://agedm.io",
-    ),
-    SakuraCompatibleAnimeProvider(
-        sourceId = AnimeSourceCatalog.GUGUFAN_ID,
-        sourceName = "咕咕番",
-        baseUrl = "https://gugu.fan",
-    ),
-    SakuraCompatibleAnimeProvider(
-        sourceId = AnimeSourceCatalog.DILIDILI_ID,
-        sourceName = "嘀哩嘀哩",
-        baseUrl = "https://dilidili.io",
-    ),
-    SakuraCompatibleAnimeProvider(
-        sourceId = AnimeSourceCatalog.CRCEF_ID,
-        sourceName = "CRCEF",
-        baseUrl = "https://crcef.com.cn",
-    ),
-    SakuraCompatibleAnimeProvider(
-        sourceId = AnimeSourceCatalog.OMOFUN_ID,
-        sourceName = "OmoFun",
-        baseUrl = "https://omofun.in",
-    ),
+    AgeProvider(),
+    OmoFunProvider(),
 ).associateBy { it.descriptor.id.value }
