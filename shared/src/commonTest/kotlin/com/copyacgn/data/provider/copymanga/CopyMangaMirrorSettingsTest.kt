@@ -62,7 +62,7 @@ class CopyMangaMirrorSettingsTest {
     fun selectedMirrorStaysFirstWhileHealthyEvenIfAnotherNodeWasFaster() = runTest {
         val selection = CopyMangaMirrorSelection(mapiMirrorId = "mapi-hotmangasg")
         val channel = CopyMangaEndpoints.mangaChannel(selection)
-        val tracker = NodeHealthTracker { 10_000L }
+        val tracker = NodeHealthTracker(clock = { 10_000L })
 
         tracker.markSuccess(channel.endpoints[0], latencyMs = 900L)
         tracker.markSuccess(channel.endpoints[1], latencyMs = 10L)

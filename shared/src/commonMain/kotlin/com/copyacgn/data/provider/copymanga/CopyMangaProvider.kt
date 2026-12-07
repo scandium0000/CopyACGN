@@ -168,11 +168,14 @@ class CopyMangaProvider(
             all.distinctBy { it.id }.sortedBy { it.index }
         }
     }
-    private suspend fun <T> runWithApiFallback(operation: suspend (CloudChannel) -> T): T = try {
-        operation(CopyMangaEndpoints.mangaChannel)
+    private suspend fun <T> runWithApiFallback(
+        selection: CopyMangaMirrorSelection = mirrorSelection(),
+        operation: suspend (CloudChannel) -> T,
+    ): T = try {
+        operation(CopyMangaEndpoints.mangaChannel(selection))
     } catch (failure: ProviderException) {
         if (!failure.allowEndpointFailover || failure.reason !in setOf(ProviderException.Reason.UNAVAILABLE, ProviderException.Reason.INVALID_DATA)) throw failure
-        operation(CopyMangaEndpoints.apiChannel)
+        operation(CopyMangaEndpoints.apiChannel(selection))
     }
     private suspend fun getMangaWithApiFallback(path: String, parameters: Map<String, String>) = runWithApiFallback { channel ->
         network.getJson(channel, path, parameters, CopyMangaJsonParser::unwrapResults)
