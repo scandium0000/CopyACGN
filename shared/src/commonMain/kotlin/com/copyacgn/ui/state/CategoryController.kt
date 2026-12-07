@@ -50,15 +50,21 @@ class CategoryController(
     private var generation = 0L
     private var sessionProviderId: ProviderId? = null
 
-    /** Idempotent across tab restoration; only a Provider change starts a new session. */
+    /**
+     * Idempotent across tab restoration. On first entry, default to manga when available,
+     * matching Copycopy's category-first experience; fall back to the Provider's first
+     * supported type for single-branch or future Providers.
+     */
     fun beginSession() {
         val providerId = currentProviderId()
         if (sessionProviderId == providerId) return
         sessionProviderId = providerId
         cancelRequest()
         val supported = supportedTypes()
+        val preferred = initialSelectedType()?.takeIf { it in supported }
+            ?: ContentType.entries.firstOrNull { it in supported }
         _state.value = CategoryUiState(
-            selectedType = initialSelectedType()?.takeIf { it in supported },
+            selectedType = preferred,
             supportedTypes = supported,
         )
         load(reset = true)
@@ -99,8 +105,8 @@ class CategoryController(
             FilterSelectionMode.SINGLE -> if (value in old) emptySet() else setOf(value)
             FilterSelectionMode.MULTI -> if (value in old) old - value else old + value
         }
-        _state.update { state ->
-            state.copy(selectedFilters = state.selectedFilters.toMutableMap().apply {
+        _state.update { currentState ->
+            currentState.copy(selectedFilters = currentState.selectedFilters.toMutableMap().apply {
                 group.mutuallyExclusiveDimensions.forEach(::remove)
                 if (next.isEmpty()) remove(dimension) else put(dimension, next)
             })
@@ -108,6 +114,9 @@ class CategoryController(
     }
 
     fun applyFilters() = load(reset = true)
+
+    /** Reload the current category from its first page without discarding selected filters. */
+    fun refresh() = load(reset = true)
 
     fun retry() = load(reset = _state.value.results.isEmpty() || _state.value.hasUnappliedFilters)
 

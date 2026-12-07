@@ -4,13 +4,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.List
-import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.automirrored.rounded.List
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -30,6 +30,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -59,7 +60,6 @@ import com.copyacgn.ui.state.AppUiState
 import com.copyacgn.ui.state.CategoryController
 import com.copyacgn.ui.state.CategoryUiState
 import com.copyacgn.ui.state.NetworkToolboxController
-import com.copyacgn.ui.state.NetworkToolboxUiState
 import com.copyacgn.ui.state.SearchController
 import com.copyacgn.ui.theme.CopyAcgnTheme
 import io.ktor.client.HttpClient
@@ -68,7 +68,7 @@ import kotlinx.serialization.Serializable
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
 
-/** Top-level destinations are independent navigation entries, as in Copycopy's root graph. */
+/** Top-level destinations are independent navigation entries, following Copycopy's root structure. */
 @Serializable data object HomeRoute
 @Serializable data object CategoryRoute
 @Serializable data object RankRoute
@@ -343,8 +343,13 @@ private fun MainScaffold(
                 actions = {
                     if (selectedTab in setOf(AppTab.HOME, AppTab.CATEGORY, AppTab.RANK)) {
                         IconButton(
-                            onClick = controller::refreshCatalog,
-                            enabled = !state.isCatalogLoading,
+                            onClick = {
+                                if (selectedTab == AppTab.CATEGORY) categoryController.refresh()
+                                else controller.refreshCatalog()
+                            },
+                            enabled = if (selectedTab == AppTab.CATEGORY) {
+                                !categoryState.isLoading && !categoryState.isLoadingMore
+                            } else !state.isCatalogLoading,
                         ) {
                             Icon(Icons.Rounded.Refresh, contentDescription = "刷新目录")
                         }
@@ -356,7 +361,10 @@ private fun MainScaffold(
             )
         },
         bottomBar = {
-            NavigationBar {
+            NavigationBar(
+                containerColor = MaterialTheme.colorScheme.surface,
+                tonalElevation = 2.dp,
+            ) {
                 AppTab.entries.forEach { tab ->
                     NavigationBarItem(
                         selected = selectedTab == tab,
@@ -388,7 +396,6 @@ private fun MainScaffold(
                     onSelectTheme = controller::setDarkThemeOverride,
                     onSelectProvider = onSelectProvider,
                     onOpenNetworkToolbox = onOpenNetworkToolbox,
-                    onOpenLibrary = { onNavigateTab(AppTab.LIBRARY) },
                 )
                 else -> if (state.isCatalogLoading && state.catalog.isEmpty()) {
                     LoadingState()

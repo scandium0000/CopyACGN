@@ -2,9 +2,25 @@ package com.copyacgn.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridScope
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.items as lazyRowItems
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -12,8 +28,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -24,7 +44,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.copyacgn.domain.model.ContentType
 import com.copyacgn.domain.model.WorkSummary
-import com.copyacgn.ui.components.*
+import com.copyacgn.ui.components.ContentTypeFilter
+import com.copyacgn.ui.components.EmptyState
+import com.copyacgn.ui.components.SectionHeader
+import com.copyacgn.ui.components.WorkCard
+import com.copyacgn.ui.components.WorkCover
+import com.copyacgn.ui.components.displayName
 import com.copyacgn.ui.state.AppTab
 import com.copyacgn.ui.state.AppUiState
 
@@ -52,20 +77,20 @@ fun CollectionContent(
             CatalogSort.TYPE -> visibleWorks.sortedWith(compareBy({ it.type.ordinal }, { it.title.lowercase() }))
         }
     } else visibleWorks
+
     if (works.isEmpty() && !state.isCatalogLoading) {
         Column(modifier.fillMaxSize()) {
             CollectionHeader(state, onSelectType)
-            val type = state.selectedType
             EmptyState(
-                title = if (!state.supportsSelectedType && type != null) {
-                    "当前数据源未接入${type.displayName()}目录"
+                title = if (!state.supportsSelectedType && state.selectedType != null) {
+                    "当前数据源未接入${state.selectedType.displayName()}目录"
                 } else {
-                    "当前分类没有作品"
+                    "当前目录暂时没有作品"
                 },
-                subtitle = if (type == ContentType.ANIME) {
-                    "动漫是独立内容分支。可切换数据源查看动漫目录与剧集结构；播放能力需要单独审查和接入。"
+                subtitle = if (state.selectedType == ContentType.ANIME) {
+                    "动漫是独立内容分支。可切换数据源查看动漫目录与剧集结构；播放能力需要单独接入和验证。"
                 } else {
-                    "切换内容类型，或稍后重试。"
+                    "切换内容类型，或稍后刷新目录。"
                 },
                 modifier = Modifier.weight(1f),
             )
@@ -74,11 +99,11 @@ fun CollectionContent(
     }
 
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(156.dp),
+        columns = GridCells.Adaptive(148.dp),
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 24.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 28.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             CollectionHeader(state, onSelectType)
@@ -86,12 +111,8 @@ fun CollectionContent(
         when (state.selectedTab) {
             AppTab.HOME -> homeContent(works, onOpenWork)
             AppTab.RANK -> rankingContent(works, rankSort, { rankSort = it }, onOpenWork)
-            else -> items(works, key = { it.id.value }) { work ->
-                WorkCard(
-                    work = work,
-                    onClick = { onOpenWork(work) },
-                    modifier = Modifier.padding(horizontal = 6.dp),
-                )
+            else -> gridItems(works, key = { it.id.value }) { work ->
+                WorkCard(work = work, onClick = { onOpenWork(work) })
             }
         }
     }
@@ -102,42 +123,42 @@ private fun LazyGridScope.homeContent(
     onOpenWork: (WorkSummary) -> Unit,
 ) {
     val featured = works.take(5)
-    val recommendations = works.take(10)
+    val quickBrowse = works.drop(featured.size).take(10)
     item(span = { GridItemSpan(maxLineSpan) }) {
         FeaturedWorks(featured, onOpenWork)
     }
-    item(span = { GridItemSpan(maxLineSpan) }) {
-        SectionHeader(
-            title = "继续浏览",
-            subtitle = "横向滑动查看当前目录；作品顺序不代表实时热度。",
-        )
-    }
-    item(span = { GridItemSpan(maxLineSpan) }) {
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            items(recommendations.size, key = { recommendations[it].id.value }) { index ->
-                val work = recommendations[index]
-                WorkCard(
-                    work = work,
-                    onClick = { onOpenWork(work) },
-                    modifier = Modifier.width(156.dp),
-                )
+    if (quickBrowse.isNotEmpty()) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            SectionHeader(
+                title = "继续浏览",
+                subtitle = "从当前数据源目录中继续发现作品。",
+            )
+        }
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                lazyRowItems(quickBrowse, key = { it.id.value }) { work ->
+                    WorkCard(
+                        work = work,
+                        onClick = { onOpenWork(work) },
+                        modifier = Modifier.width(148.dp),
+                    )
+                }
             }
         }
     }
-    val remaining = works.drop(10)
+    val remaining = works.drop(featured.size + quickBrowse.size)
     if (remaining.isNotEmpty()) {
         item(span = { GridItemSpan(maxLineSpan) }) {
-            SectionHeader("更多作品", "当前数据源已加载 ${works.size} 部作品。")
-        }
-        items(remaining, key = { it.id.value }) { work ->
-            WorkCard(
-                work = work,
-                onClick = { onOpenWork(work) },
-                modifier = Modifier.padding(horizontal = 6.dp),
+            SectionHeader(
+                title = "更多作品",
+                subtitle = "当前目录已加载 ${works.size} 部作品。",
             )
+        }
+        gridItems(remaining, key = { it.id.value }) { work ->
+            WorkCard(work = work, onClick = { onOpenWork(work) })
         }
     }
 }
@@ -149,34 +170,32 @@ private fun LazyGridScope.rankingContent(
     onOpenWork: (WorkSummary) -> Unit,
 ) {
     item(span = { GridItemSpan(maxLineSpan) }) {
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            items(CatalogSort.entries.size) { index ->
-                val option = CatalogSort.entries[index]
-                FilterChip(
-                    selected = sort == option,
-                    onClick = { onSortChange(option) },
-                    label = { Text(option.label) },
-                )
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            SectionHeader(
+                title = "目录排行视图",
+                subtitle = "当前数据源未提供统一实时榜单；这里按本地规则排列已加载作品。",
+            )
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                lazyRowItems(CatalogSort.entries.size) { index ->
+                    val option = CatalogSort.entries[index]
+                    FilterChip(
+                        selected = sort == option,
+                        onClick = { onSortChange(option) },
+                        label = { Text(option.label) },
+                    )
+                }
             }
         }
     }
-    rankedItems(works, onOpenWork)
-}
-
-private fun LazyGridScope.rankedItems(
-    works: List<WorkSummary>,
-    onOpenWork: (WorkSummary) -> Unit,
-) {
-    items(works.size, key = { works[it].id.value }) { index ->
+    gridItems(works.size, key = { works[it].id.value }) { index ->
         val work = works[index]
         WorkCard(
             work = work,
             onClick = { onOpenWork(work) },
             badge = "#${index + 1}",
-            modifier = Modifier.padding(horizontal = 6.dp),
         )
     }
 }
@@ -184,12 +203,12 @@ private fun LazyGridScope.rankedItems(
 @Composable
 private fun CollectionHeader(state: AppUiState, onSelectType: (ContentType?) -> Unit) {
     Column(Modifier.padding(bottom = 8.dp)) {
-        Column(Modifier.padding(horizontal = 16.dp)) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
             when (state.selectedTab) {
                 AppTab.HOME -> {
                     Text("发现好作品", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     Text(
-                        "${state.providerDisplayName} · 漫画、轻小说与动漫分支",
+                        "${state.providerDisplayName} · 漫画、轻小说与动漫目录",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -197,15 +216,15 @@ private fun CollectionHeader(state: AppUiState, onSelectType: (ContentType?) -> 
                 AppTab.CATEGORY -> {
                     Text("按内容类型浏览", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     Text(
-                        "漫画、轻小说和动漫共享导航，但分别使用章节、分卷和剧集结构。",
+                        "不同内容类型使用各自的数据源筛选与目录结构。",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 AppTab.RANK -> {
-                    Text("目录排序", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    Text("排行与发现", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     Text(
-                        "序号仅表示本地排序结果 · 并非实时云端榜单",
+                        "序号是当前已加载目录的本地排序结果，并非实时云端榜单。",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -213,7 +232,7 @@ private fun CollectionHeader(state: AppUiState, onSelectType: (ContentType?) -> 
                 else -> Unit
             }
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(10.dp))
         ContentTypeFilter(
             selectedType = state.selectedType,
             onSelect = onSelectType,
@@ -224,23 +243,25 @@ private fun CollectionHeader(state: AppUiState, onSelectType: (ContentType?) -> 
 
 @Composable
 private fun FeaturedWorks(works: List<WorkSummary>, onOpenWork: (WorkSummary) -> Unit) {
+    if (works.isEmpty()) return
     val pagerState = rememberPagerState(pageCount = { works.size })
     LaunchedEffect(works.map { it.id }) {
-        if (pagerState.currentPage >= works.size) pagerState.scrollToPage(0)
+        // A new Provider/type result set should always start at its first featured work.
+        pagerState.scrollToPage(0)
     }
     Column {
         HorizontalPager(
             state = pagerState,
             modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(start = 16.dp, end = 40.dp),
-            pageSpacing = 12.dp,
+            contentPadding = PaddingValues(start = 12.dp, end = 36.dp),
+            pageSpacing = 10.dp,
         ) { page ->
             val work = works[page]
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(1.55f)
-                    .clip(RoundedCornerShape(24.dp))
+                    .clip(RoundedCornerShape(20.dp))
                     .clickable { onOpenWork(work) },
             ) {
                 WorkCover(
@@ -253,23 +274,23 @@ private fun FeaturedWorks(works: List<WorkSummary>, onOpenWork: (WorkSummary) ->
                     Modifier.fillMaxSize().background(
                         Brush.verticalGradient(
                             0f to Color.Transparent,
-                            0.45f to Color.Transparent,
-                            1f to Color.Black.copy(alpha = 0.92f),
+                            0.42f to Color.Transparent,
+                            1f to Color.Black.copy(alpha = 0.9f),
                         ),
                     ),
                 )
                 Column(
-                    modifier = Modifier.align(Alignment.BottomStart).padding(20.dp),
+                    modifier = Modifier.align(Alignment.BottomStart).padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     Text(
                         text = work.type.displayName(),
                         style = MaterialTheme.typography.labelLarge,
-                        color = Color(0xFFACC7FF),
+                        color = Color(0xFFB8D2FF),
                     )
-                    Spacer(Modifier.height(4.dp))
                     Text(
                         text = work.title,
-                        style = MaterialTheme.typography.headlineSmall,
+                        style = MaterialTheme.typography.titleLarge,
                         color = Color.White,
                         fontWeight = FontWeight.Bold,
                         maxLines = 2,
@@ -277,8 +298,8 @@ private fun FeaturedWorks(works: List<WorkSummary>, onOpenWork: (WorkSummary) ->
                     )
                     Text(
                         text = work.authors.joinToString(" / ").ifBlank { "查看作品详情" },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White.copy(alpha = 0.86f),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.88f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -287,7 +308,7 @@ private fun FeaturedWorks(works: List<WorkSummary>, onOpenWork: (WorkSummary) ->
         }
         if (works.size > 1) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -295,9 +316,9 @@ private fun FeaturedWorks(works: List<WorkSummary>, onOpenWork: (WorkSummary) ->
                     val selected = pagerState.currentPage == index
                     Box(
                         Modifier
-                            .padding(horizontal = 4.dp)
-                            .height(6.dp)
-                            .width(if (selected) 22.dp else 6.dp)
+                            .padding(horizontal = 3.dp)
+                            .height(5.dp)
+                            .width(if (selected) 20.dp else 5.dp)
                             .clip(CircleShape)
                             .background(
                                 if (selected) MaterialTheme.colorScheme.primary

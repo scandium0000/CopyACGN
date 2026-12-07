@@ -13,14 +13,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -40,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.copyacgn.domain.model.ContentStructure
 import com.copyacgn.domain.model.ProgressPayload
@@ -75,7 +77,7 @@ fun DetailScreen(
     ) { padding ->
         when {
             state.isDetailLoading -> LoadingState(Modifier.padding(padding))
-            detail == null -> Column(modifier = Modifier.padding(padding)) {
+            detail == null -> Column(modifier = Modifier.fillMaxSize().padding(padding)) {
                 state.errorMessage?.let { ErrorBanner(message = it, onRetry = onRetry) }
                 Text(
                     text = state.errorMessage ?: "作品信息不可用。",
@@ -105,135 +107,191 @@ private fun DetailContent(
     val inLibrary = work.id in state.libraryIds
     val pinned = state.library.firstOrNull { it.contentId == work.id }?.pinned == true
     var reverseOrder by rememberSaveable(work.id.value) { mutableStateOf(false) }
+    var descriptionExpanded by rememberSaveable(work.id.value) { mutableStateOf(false) }
     val orderedChapters = detail.structure.chapters.let { if (reverseOrder) it.asReversed() else it }
     val orderedEpisodes = (detail.structure as? ContentStructure.Anime)?.episodes
         ?.let { if (reverseOrder) it.asReversed() else it }
         .orEmpty()
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
-            Row(modifier = Modifier.fillMaxWidth()) {
-                WorkCover(work = work, modifier = Modifier.width(144.dp).aspectRatio(0.74f))
-                Spacer(Modifier.width(16.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = work.title,
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    WorkCover(
+                        work = work,
+                        modifier = Modifier.width(128.dp).aspectRatio(0.73f),
+                        cornerRadius = 13.dp,
+                        showFallbackText = false,
                     )
-                    Spacer(Modifier.height(8.dp))
-                    Text(work.type.displayName(), color = MaterialTheme.colorScheme.primary)
-                    Text(
-                        text = work.authors.joinToString(" / "),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = detail.status.displayName(),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    val metadata = listOfNotNull(
-                        work.releaseDate?.let { "日期：$it" },
-                        work.platform?.let { "平台：$it" },
-                        work.score?.let { "评分：$it" },
-                        work.rank?.let { "排名：#$it" },
-                    )
-                    if (metadata.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
                         Text(
-                            metadata.joinToString(" · "),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            work.title,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis,
                         )
-                    }
-                }
-            }
-        }
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onToggleLibrary, modifier = Modifier.fillMaxWidth()) {
-                    Icon(
-                        imageVector = if (inLibrary) Icons.Rounded.Check else Icons.Rounded.Add,
-                        contentDescription = null,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(if (inLibrary) "移出书架" else "加入书架")
-                }
-                if (inLibrary) {
-                    FilledTonalButton(onClick = onTogglePinned, modifier = Modifier.fillMaxWidth()) {
-                        Icon(Icons.Rounded.Star, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(if (pinned) "取消置顶" else "置顶作品")
-                    }
-                }
-            }
-        }
-        if (detail.tags.isNotEmpty()) {
-            item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(detail.tags) { tag ->
                         Surface(
-                            shape = MaterialTheme.shapes.small,
-                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = RoundedCornerShape(7.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         ) {
-                            Text(tag, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+                            Text(
+                                work.type.displayName(),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                        if (work.authors.isNotEmpty()) {
+                            Text(
+                                work.authors.joinToString(" / "),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Text(
+                            detail.status.displayName(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        val metadata = listOfNotNull(
+                            work.releaseDate?.let { "日期 $it" },
+                            work.platform?.let { "平台 $it" },
+                            work.score?.let { "评分 $it" },
+                            work.rank?.let { "排名 #$it" },
+                        )
+                        if (metadata.isNotEmpty()) {
+                            Text(
+                                metadata.joinToString("\n"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                 }
             }
         }
+
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(onClick = onToggleLibrary, modifier = Modifier.weight(1f)) {
+                    Icon(if (inLibrary) Icons.Rounded.Check else Icons.Rounded.Add, contentDescription = null)
+                    Spacer(Modifier.width(7.dp))
+                    Text(if (inLibrary) "已加入书架" else "加入书架")
+                }
+                if (inLibrary) {
+                    FilledTonalButton(onClick = onTogglePinned, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Rounded.Star, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (pinned) "已置顶" else "置顶")
+                    }
+                }
+            }
+        }
+
+        if (detail.tags.isNotEmpty()) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    DetailSectionTitle("作品标签", "${detail.tags.size} 个")
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        items(detail.tags.distinct()) { tag ->
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            ) {
+                                Text(tag, modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp), style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         if (detail.credits.isNotEmpty()) {
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("制作与相关人员", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                DetailSectionCard(title = "制作与相关人员") {
                     detail.credits.forEach { credit ->
                         val subtitle = listOfNotNull(
                             credit.relation.takeIf { it.isNotBlank() },
                             credit.careers.takeIf { it.isNotEmpty() }?.joinToString(" / "),
                             credit.personType,
                         ).joinToString(" · ")
-                        Text(credit.name + if (subtitle.isBlank()) "" else " · $subtitle")
+                        Text(
+                            credit.name + if (subtitle.isBlank()) "" else " · $subtitle",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
                     }
                 }
             }
         }
+
         item {
-            Column {
-                Text("简介", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(8.dp))
-                Text(detail.description, style = MaterialTheme.typography.bodyLarge)
+            DetailSectionCard(title = "作品简介") {
+                val description = detail.description.ifBlank { "数据源暂未提供作品简介。" }
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = if (descriptionExpanded) Int.MAX_VALUE else 5,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (detail.description.length > 180) {
+                    OutlinedButton(onClick = { descriptionExpanded = !descriptionExpanded }) {
+                        Text(if (descriptionExpanded) "收起简介" else "展开全部")
+                    }
+                }
             }
         }
+
         state.progress[work.id]?.let { progress ->
             item {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text("最近进度", fontWeight = FontWeight.SemiBold)
-                        Text(progress.payload.displayText())
-                    }
+                DetailSectionCard(title = "最近进度") {
+                    Text(progress.payload.displayText(), style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }
+
         item {
-            val count = if (detail.structure is ContentStructure.Anime) orderedEpisodes.size else orderedChapters.size
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "${if (detail.structure is ContentStructure.Anime) "剧集" else "目录"}（$count）",
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                if (count > 1) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (detail.structure is ContentStructure.Anime) "剧集目录" else "作品目录",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    val count = if (detail.structure is ContentStructure.Anime) orderedEpisodes.size else orderedChapters.size
+                    Text("共 $count 项", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if ((if (detail.structure is ContentStructure.Anime) orderedEpisodes.size else orderedChapters.size) > 1) {
                     FilterChip(
                         selected = reverseOrder,
                         onClick = { reverseOrder = !reverseOrder },
-                        label = { Text(if (reverseOrder) "倒序" else "正序") },
+                        label = { Text(if (reverseOrder) "倒序排列" else "正序排列") },
                     )
                 }
             }
         }
+
         if (detail.structure is ContentStructure.Anime) {
             items(orderedEpisodes, key = { it.id.value }) { episode ->
                 StructureRow(
@@ -249,12 +307,13 @@ private fun DetailContent(
                 )
             }
         }
+
         item {
             Text(
                 text = if (detail.structure is ContentStructure.Anime) {
                     "当前展示动漫目录与剧集结构。播放源需要独立 Provider、内容权利审查和播放能力验证。"
                 } else {
-                    "当前展示 Provider 目录。正文和漫画页面将在 C2 阅读器阶段接入。"
+                    "当前展示 Provider 目录。正文和漫画页面将在阅读器阶段接入。"
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -264,15 +323,52 @@ private fun DetailContent(
 }
 
 @Composable
+private fun DetailSectionTitle(title: String, subtitle: String? = null) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        if (subtitle != null) {
+            Spacer(Modifier.width(8.dp))
+            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun DetailSectionCard(title: String, content: @Composable () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(17.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            DetailSectionTitle(title)
+            content()
+        }
+    }
+}
+
+@Composable
 private fun StructureRow(title: String, subtitle: String) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(title, fontWeight = FontWeight.Medium)
-            Text(
-                subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(13.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(title, fontWeight = FontWeight.Medium)
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }
