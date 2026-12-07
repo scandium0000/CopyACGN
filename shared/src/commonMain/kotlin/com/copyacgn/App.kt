@@ -84,13 +84,13 @@ fun App() {
     val scope = rememberCoroutineScope()
     val navController = rememberNavController()
 
-    val builtInProvider = remember { BuiltInProvider() }
     val networkSettingsRepository = remember {
         InMemoryProviderNetworkSettingsRepository(listOf(BangumiProvider.defaultProfile()))
     }
     val bangumiProvider = remember(networkSettingsRepository) {
         BangumiProvider(networkSettingsRepository)
     }
+    val builtInProvider = remember(bangumiProvider) { BuiltInProvider(bangumiProvider = bangumiProvider) }
     val probeClient = remember {
         HttpClient {
             followRedirects = false
@@ -153,6 +153,7 @@ fun App() {
                     MainTabDestination(
                         selectedTab = AppTab.HOME,
                         controller = controller,
+                        builtInProvider = builtInProvider,
                         state = state,
                         navController = navController,
                         categoryState = categoryState,
@@ -164,6 +165,7 @@ fun App() {
                     MainTabDestination(
                         selectedTab = AppTab.CATEGORY,
                         controller = controller,
+                        builtInProvider = builtInProvider,
                         state = state,
                         navController = navController,
                         categoryState = categoryState,
@@ -175,6 +177,7 @@ fun App() {
                     MainTabDestination(
                         selectedTab = AppTab.RANK,
                         controller = controller,
+                        builtInProvider = builtInProvider,
                         state = state,
                         navController = navController,
                         categoryState = categoryState,
@@ -186,6 +189,7 @@ fun App() {
                     MainTabDestination(
                         selectedTab = AppTab.LIBRARY,
                         controller = controller,
+                        builtInProvider = builtInProvider,
                         state = state,
                         navController = navController,
                         categoryState = categoryState,
@@ -197,6 +201,7 @@ fun App() {
                     MainTabDestination(
                         selectedTab = AppTab.PROFILE,
                         controller = controller,
+                        builtInProvider = builtInProvider,
                         state = state,
                         navController = navController,
                         categoryState = categoryState,
@@ -265,6 +270,7 @@ fun App() {
 private fun MainTabDestination(
     selectedTab: AppTab,
     controller: AppController,
+    builtInProvider: BuiltInProvider,
     state: AppUiState,
     navController: NavHostController,
     categoryState: CategoryUiState,
@@ -298,6 +304,7 @@ private fun MainTabDestination(
         onOpenNetworkToolbox = { navController.navigate(NetworkToolboxRoute) },
         categoryState = categoryState,
         categoryController = categoryController,
+        builtInProvider = builtInProvider,
         onSelectProvider = { providerId ->
             if (providerId != state.currentProviderId) {
                 controller.selectProvider(providerId)
@@ -315,6 +322,7 @@ private fun MainTabDestination(
 private fun MainScaffold(
     selectedTab: AppTab,
     controller: AppController,
+    builtInProvider: BuiltInProvider,
     state: AppUiState,
     onOpenSearch: () -> Unit,
     onNavigateTab: (AppTab) -> Unit,
@@ -396,6 +404,13 @@ private fun MainScaffold(
                     onSelectTheme = controller::setDarkThemeOverride,
                     onSelectProvider = onSelectProvider,
                     onOpenNetworkToolbox = onOpenNetworkToolbox,
+                    mirrorSettings = builtInProvider.mirrorSettings,
+                    animeSourceSettings = builtInProvider.animeSourceSettings,
+                    animeSourceOptions = builtInProvider.availableAnimeSources,
+                    onRefreshContent = {
+                        controller.refreshCatalog()
+                        categoryController.refresh()
+                    },
                 )
                 else -> if (state.isCatalogLoading && state.catalog.isEmpty()) {
                     LoadingState()

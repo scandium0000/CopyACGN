@@ -152,6 +152,70 @@ class CopyMangaProviderTest {
     }
 
     @Test
+    fun selectedMapiAndApiHostsDriveRealProviderRequests() = runTest {
+        val requestedHosts = mutableListOf<String>()
+        val engine = MockEngine { request ->
+            requestedHosts += request.url.host
+            val body = when (request.url.encodedPath) {
+                "/api/v3/comics" -> CopyMangaFixtures.mangaPage()
+                "/api/v3/books" -> CopyMangaFixtures.novelPage()
+                else -> error("Unexpected test path: ${request.url.encodedPath}")
+            }
+            respond(body, headers = headersOf(HttpHeaders.ContentType, "application/json"))
+        }
+        val provider = CopyMangaProvider(HttpClient(engine)) { 1_000L }
+        provider.bindMirrorSelection {
+            CopyMangaMirrorSelection(
+                mapiMirrorId = "mapi-fgjfghkkcenter",
+                apiMirrorId = "api-copy2000",
+            )
+        }
+
+        provider.catalog(PageRequest(limit = 2, type = ContentType.MANGA))
+        provider.catalog(PageRequest(limit = 2, type = ContentType.LIGHT_NOVEL))
+
+        assertEquals(
+            listOf("mapi.fgjfghkkcenter.club", "api.copy2000.online"),
+            requestedHosts,
+        )
+        provider.close()
+    }
+
+    @Test
+    fun failedMapiChannelFallsBackToTheUserSelectedApiHost() = runTest {
+        val requestedHosts = mutableListOf<String>()
+        val engine = MockEngine { request ->
+            requestedHosts += request.url.host
+            if (request.url.host.startsWith("mapi.")) {
+                respond("upstream unavailable", status = HttpStatusCode.ServiceUnavailable)
+            } else {
+                respond(CopyMangaFixtures.mangaPage(), headers = headersOf(HttpHeaders.ContentType, "application/json"))
+            }
+        }
+        val provider = CopyMangaProvider(HttpClient(engine)) { 1_000L }
+        provider.bindMirrorSelection {
+            CopyMangaMirrorSelection(
+                mapiMirrorId = "mapi-fgjfghkkcenter",
+                apiMirrorId = "api-copy2000",
+            )
+        }
+
+        val page = provider.catalog(PageRequest(limit = 2, type = ContentType.MANGA))
+
+        assertTrue(page.items.isNotEmpty())
+        assertEquals(
+            listOf(
+                "mapi.fgjfghkkcenter.club",
+                "mapi.hotmangasd.com",
+                "mapi.hotmangasf.com",
+                "api.copy2000.online",
+            ),
+            requestedHosts,
+        )
+        provider.close()
+    }
+
+    @Test
     fun typedRequestsAvoidUnsupportedBranches() = runTest {
         val requestedPaths = mutableListOf<String>()
         val engine = MockEngine { request ->
@@ -207,6 +271,64 @@ class CopyMangaProviderTest {
         assertEquals(listOf("/api/v3/h5/filter/comic/tags", "/api/v3/theme/comic/count"), requestedPaths)
         assertTrue(requestedHosts.first().startsWith("api."))
         assertTrue(requestedHosts.last().startsWith("mapi."))
+        provider.close()
+    }
+
+    @Test
+    fun mangaFilterFallbackDoesNotRetryAnExhaustedApiChannel() = runTest {
+        val requestedHosts = mutableListOf<String>()
+        val engine = MockEngine { request ->
+            requestedHosts += request.url.host
+            respond("upstream unavailable", status = HttpStatusCode.ServiceUnavailable)
+        }
+        val provider = CopyMangaProvider(HttpClient(engine)) { 1_000L }
+
+        val failure = assertFailsWith<ProviderException> {
+            provider.filterOptions(ContentType.MANGA)
+        }
+
+        assertEquals(ProviderException.Reason.UNAVAILABLE, failure.reason)
+        assertEquals(
+            listOf(
+                "api.copy202601.com",
+                "api.copy2000.online",
+                "api.2026copy.com",
+                "mapi.hotmangasd.com",
+                "mapi.fgjfghkkcenter.club",
+                "mapi.hotmangasf.com",
+            ),
+            requestedHosts,
+        )
+        assertEquals(6, requestedHosts.size)
+        provider.close()
+    }
+
+    @Test
+    fun oneMangaRequestNeverAttemptsMoreThanThreeHostsPerChannel() = runTest {
+        val requestedHosts = mutableListOf<String>()
+        val engine = MockEngine { request ->
+            requestedHosts += request.url.host
+            respond("upstream unavailable", status = HttpStatusCode.ServiceUnavailable)
+        }
+        val provider = CopyMangaProvider(HttpClient(engine)) { 1_000L }
+
+        val failure = assertFailsWith<ProviderException> {
+            provider.catalog(PageRequest(limit = 1, type = ContentType.MANGA))
+        }
+
+        assertEquals(ProviderException.Reason.UNAVAILABLE, failure.reason)
+        assertEquals(
+            listOf(
+                "mapi.hotmangasd.com",
+                "mapi.fgjfghkkcenter.club",
+                "mapi.hotmangasf.com",
+                "api.copy202601.com",
+                "api.copy2000.online",
+                "api.2026copy.com",
+            ),
+            requestedHosts,
+        )
+        assertEquals(6, requestedHosts.size)
         provider.close()
     }
 

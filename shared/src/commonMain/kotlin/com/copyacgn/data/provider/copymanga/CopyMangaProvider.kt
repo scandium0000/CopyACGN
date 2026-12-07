@@ -34,6 +34,13 @@ class CopyMangaProvider(
     )
     private val health = NodeHealthTracker(clock)
     private val network = CloudNetwork(client, health, clock)
+    private var mirrorSelection: () -> CopyMangaMirrorSelection = { CopyMangaMirrorSelection() }
+
+    /** Bound by BuiltInProvider so the Profile screen controls real network requests. */
+    internal fun bindMirrorSelection(selection: () -> CopyMangaMirrorSelection) {
+        mirrorSelection = selection
+    }
+
     private val detailCacheMutex = Mutex()
     private val detailCache = mutableMapOf<ContentId, CacheEntry>()
     override suspend fun catalog(request: PageRequest): Page<WorkSummary> = combinedPage(request) { type, offset, limit ->
@@ -75,16 +82,20 @@ class CopyMangaProvider(
 
     override suspend fun filterOptions(contentType: ContentType): ProviderFilterOptions = when (contentType) {
         ContentType.MANGA -> {
+            val selection = mirrorSelection()
             try {
-                val response = apiGet("/api/v3/h5/filter/comic/tags", mapOf("type" to "1"))
+                val response = apiGet("/api/v3/h5/filter/comic/tags", mapOf("type" to "1"), selection)
                 CopyMangaFilterParser.parseMangaFilterOptions(response, PROVIDER_ID)
             } catch (failure: ProviderException) {
                 val canUseFallback = failure.reason == ProviderException.Reason.NOT_FOUND ||
                     (failure.allowEndpointFailover && failure.reason in setOf(ProviderException.Reason.UNAVAILABLE, ProviderException.Reason.INVALID_DATA))
                 if (!canUseFallback) throw failure
-                val fallback = getMangaWithApiFallback(
+                // The API family was already tried above. Use MAPI only here so the
+                // fallback path cannot retry the exhausted API family a second time.
+                val fallback = getMangaFromMapi(
                     "/api/v3/theme/comic/count",
                     mapOf("free_type" to "1", "limit" to "500", "offset" to "0"),
+                    selection,
                 )
                 CopyMangaFilterParser.parseMangaThemeCountOptions(fallback, PROVIDER_ID)
             }
@@ -117,8 +128,9 @@ class CopyMangaProvider(
         return WorkDetail(metadata.summary, metadata.description, metadata.tags, metadata.status, ContentStructure.Manga(chapters = chapters))
     }
     private suspend fun loadNovelDetail(reference: ExternalReference): WorkDetail = coroutineScope {
-        val detailDeferred = async { apiGet("/api/v3/book/${reference.pathWord}") }
-        val volumesDeferred = async { apiGet("/api/v3/book/${reference.pathWord}/volumes") }
+        val selection = mirrorSelection()
+        val detailDeferred = async { apiGet("/api/v3/book/${reference.pathWord}", selection = selection) }
+        val volumesDeferred = async { apiGet("/api/v3/book/${reference.pathWord}/volumes", selection = selection) }
         val metadata = CopyMangaJsonParser.parseNovelDetail(detailDeferred.await())
         val items = CopyMangaJsonParser.parseNovelVolumes(volumesDeferred.await()).sortedBy { it.index }
         val volumes = items.map { Volume(VolumeId(it.id), it.title, number = it.index + 1) }
@@ -165,8 +177,26 @@ class CopyMangaProvider(
     private suspend fun getMangaWithApiFallback(path: String, parameters: Map<String, String>) = runWithApiFallback { channel ->
         network.getJson(channel, path, parameters, CopyMangaJsonParser::unwrapResults)
     }
-    private suspend fun apiGet(path: String, parameters: Map<String, String> = emptyMap()) = network.getJson(
-        CopyMangaEndpoints.apiChannel, path, if ("platform" in parameters) parameters else parameters + ("platform" to "3"), CopyMangaJsonParser::unwrapResults,
+    private suspend fun getMangaFromMapi(
+        path: String,
+        parameters: Map<String, String>,
+        selection: CopyMangaMirrorSelection,
+    ) = network.getJson(
+        CopyMangaEndpoints.mangaChannel(selection),
+        path,
+        parameters,
+        CopyMangaJsonParser::unwrapResults,
+    )
+
+    private suspend fun apiGet(
+        path: String,
+        parameters: Map<String, String> = emptyMap(),
+        selection: CopyMangaMirrorSelection = mirrorSelection(),
+    ) = network.getJson(
+        CopyMangaEndpoints.apiChannel(selection),
+        path,
+        if ("platform" in parameters) parameters else parameters + ("platform" to "3"),
+        CopyMangaJsonParser::unwrapResults,
     )
 
     private fun filterParameters(filter: CatalogFilter, type: ContentType): Map<String, String> {

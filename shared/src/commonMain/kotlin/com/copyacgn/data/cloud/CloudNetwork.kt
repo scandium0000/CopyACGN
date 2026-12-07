@@ -49,6 +49,7 @@ data class CloudChannel(
     val endpoints: List<CloudEndpoint>,
     val maxCandidates: Int = minOf(3, endpoints.size),
     val headers: Map<String, String> = emptyMap(),
+    val preferFirstEndpoint: Boolean = false,
 ) {
     init {
         require(id.isNotBlank()) { "Channel ID must not be blank." }
@@ -82,10 +83,23 @@ class NodeHealthTracker(
 
     suspend fun orderedEndpoints(channel: CloudChannel): List<CloudEndpoint> = mutex.withLock {
         val now = clock()
-        val ranked = channel.endpoints.sortedWith(
+        val latencyRanked = channel.endpoints.sortedWith(
             compareBy<CloudEndpoint> { healthByEndpoint[it.normalizedBaseUrl]?.lastLatencyMs ?: Long.MAX_VALUE }
                 .thenBy { it.normalizedBaseUrl },
         )
+        // Only channels that explicitly opt in may pin their first endpoint.
+        // All other Providers keep the original health/latency ordering.
+        val ranked = if (channel.preferFirstEndpoint) {
+            val preferred = channel.endpoints.first()
+            // Keep the configured fallback order when latency is unknown/equal.
+            val remaining = channel.endpoints.drop(1).sortedWith(
+                compareBy<CloudEndpoint> { healthByEndpoint[it.normalizedBaseUrl]?.lastLatencyMs ?: Long.MAX_VALUE }
+                    .thenBy { channel.endpoints.indexOf(it) },
+            )
+            listOf(preferred) + remaining
+        } else {
+            latencyRanked
+        }
         val available = ranked.filterNot { endpoint ->
             (healthByEndpoint[endpoint.normalizedBaseUrl]?.cooldownUntilMs ?: 0L) > now
         }

@@ -83,6 +83,40 @@ class CloudNetworkTest {
         assertEquals(second, health.orderedEndpoints(channel).first())
     }
 
+    @Test fun onlyOptedInChannelsPinTheirPreferredEndpoint() = runTest {
+        var now = 10_000L
+        val health = NodeHealthTracker({ now }, failureCooldownMs = 2_000L)
+        val preferredChannel = CloudChannel(
+            id = "preferred",
+            endpoints = listOf(first, second),
+            maxCandidates = 2,
+            preferFirstEndpoint = true,
+        )
+        health.markSuccess(first, 900)
+        health.markSuccess(second, 10)
+        assertEquals(first, health.orderedEndpoints(preferredChannel).first())
+
+        health.markFailure(first)
+        assertEquals(second, health.orderedEndpoints(preferredChannel).first())
+        now += 2_001
+        assertEquals(first, health.orderedEndpoints(preferredChannel).first())
+
+        val configuredOrderChannel = CloudChannel(
+            id = "configured-order",
+            endpoints = listOf(
+                CloudEndpoint("https://z.test"),
+                CloudEndpoint("https://a.test"),
+                CloudEndpoint("https://m.test"),
+            ),
+            maxCandidates = 3,
+            preferFirstEndpoint = true,
+        )
+        assertEquals(
+            listOf("z.test", "a.test", "m.test"),
+            health.orderedEndpoints(configuredOrderChannel).map { it.normalizedBaseUrl.substringAfter("https://") },
+        )
+    }
+
     @Test fun oversizedResponseIsRejectedBeforeParserRuns() = runTest {
         val oversizedBody = buildString { repeat(4_000_001) { append('x') } }
         val engine = MockEngine {
