@@ -4,13 +4,13 @@ import com.copyacgn.data.provider.MockProvider
 import com.copyacgn.data.repository.ProviderCatalogRepository
 import com.copyacgn.domain.model.ContentId
 import com.copyacgn.domain.model.ContentType
+import com.copyacgn.domain.model.ProviderId
 import com.copyacgn.domain.model.WorkSummary
 import com.copyacgn.domain.provider.CatalogProvider
 import com.copyacgn.domain.provider.Page
 import com.copyacgn.domain.provider.PageRequest
 import com.copyacgn.domain.provider.ProviderCapability
 import com.copyacgn.domain.provider.ProviderDescriptor
-import com.copyacgn.domain.provider.ProviderId
 import com.copyacgn.domain.provider.ProviderRegistry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
