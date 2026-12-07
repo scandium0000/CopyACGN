@@ -12,6 +12,7 @@ import com.copyacgn.domain.provider.ProviderCapability
 import com.copyacgn.domain.provider.ProviderDescriptor
 import com.copyacgn.domain.provider.ProviderException
 import com.copyacgn.domain.provider.ProviderRegistry
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -31,6 +32,8 @@ class HomeControllerTest {
     ) : CatalogProvider {
         var failNextContinuation = false
         var repeatContinuationCursor = false
+        /** Optional gate used to keep a continuation request in flight during concurrency tests. */
+        var continuationGate: CompletableDeferred<Unit>? = null
         override val descriptor = ProviderDescriptor(
             id = ProviderId("home-paging"),
             displayName = "Home Paging Provider",
@@ -43,6 +46,12 @@ class HomeControllerTest {
             if (request.cursor != null && failNextContinuation) {
                 failNextContinuation = false
                 throw ProviderException(ProviderException.Reason.UNAVAILABLE, "Temporary page failure")
+            }
+            if (request.cursor != null) {
+                continuationGate?.let { gate ->
+                    gate.await()
+                    if (continuationGate === gate) continuationGate = null
+                }
             }
             val type = requireNotNull(request.type)
             val pageIndex = if (request.cursor == null) 0 else 1
@@ -157,10 +166,22 @@ class HomeControllerTest {
         advanceUntilIdle()
         assertEquals(2, provider.requests.count { it.type == ContentType.MANGA })
 
-        // The explicit retry action should retry the retained cursor.
+        // Hold the continuation open so the second retry really happens while the
+        // first request is in flight. UnconfinedTestDispatcher otherwise completes
+        // the fake provider call before the second retry is invoked.
+        val continuationGate = CompletableDeferred<Unit>()
+        provider.continuationGate = continuationGate
+
+        // The explicit retry action retries the retained cursor.
         controller.retry(ContentType.MANGA)
-        // A second tap while the retry is in flight must not cancel/reissue the request.
+        assertTrue(controller.state.value.shelves.getValue(ContentType.MANGA).isLoadingMore)
+        assertEquals(3, provider.requests.count { it.type == ContentType.MANGA })
+
+        // A second tap while the request is suspended must not cancel or reissue it.
         controller.retry(ContentType.MANGA)
+        assertEquals(3, provider.requests.count { it.type == ContentType.MANGA })
+
+        continuationGate.complete(Unit)
         advanceUntilIdle()
         val recoveredShelf = controller.state.value.shelves.getValue(ContentType.MANGA)
         assertEquals(2, recoveredShelf.items.size)
