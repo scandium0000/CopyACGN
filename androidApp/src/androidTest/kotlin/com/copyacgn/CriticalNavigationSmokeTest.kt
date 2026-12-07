@@ -114,17 +114,20 @@ class CriticalNavigationSmokeTest {
     }
 
     private fun UiAutomatorTestScope.scrollProfileToNetworkToolbox() {
-        val scrollContainers = onElements(ELEMENT_TIMEOUT_MS) {
-            isInApp() && isScrollable
+        // Profile also contains a horizontal capability LazyRow. Start from the
+        // screen-specific title so only its outer LazyColumn can be selected.
+        val profileTitle = findAppElement("profile content title") {
+            textAsString() == PROFILE_CONTENT_TITLE
         }
-        check(scrollContainers.size == 1) {
-            "Expected one Profile scroll container, found ${scrollContainers.size}.\n" +
-                windowDiagnostics()
+        val scrollContainer = generateSequence(profileTitle) { it.parent }
+            .firstOrNull { it.isScrollable }
+        check(scrollContainer != null) {
+            "Could not find the Profile title's scrollable ancestor.\n" + windowDiagnostics()
         }
         try {
             // ProfileScreen renders this exact title in ProfileActionRow. The old
             // test searched for "打开网络工具箱", which is not present in the UI.
-            scrollContainers.single().scrollToElement(Direction.DOWN, ELEMENT_TIMEOUT_MS) {
+            scrollContainer.scrollToElement(Direction.DOWN, ELEMENT_TIMEOUT_MS) {
                 isInApp() && textAsString() == NETWORK_TOOLBOX_TITLE
             }
         } catch (error: Exception) {
@@ -168,6 +171,7 @@ class CriticalNavigationSmokeTest {
         const val SEARCH_CONTENT_DESCRIPTION = "搜索"
         const val SEARCH_SCREEN_TITLE = "搜索作品"
         const val PROFILE_TAB_LABEL = "我的"
+        const val PROFILE_CONTENT_TITLE = "个人中心"
         const val NETWORK_TOOLBOX_TITLE = "网络工具箱"
         const val NETWORK_TOOLBOX_CARD_TITLE = "网络与数据源"
         const val BANGUMI_API_BASE_URL = "https://api.bgm.tv"
