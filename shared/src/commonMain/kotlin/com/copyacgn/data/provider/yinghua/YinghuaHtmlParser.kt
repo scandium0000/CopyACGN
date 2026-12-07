@@ -14,13 +14,22 @@ import com.copyacgn.domain.provider.ProviderException
 import com.fleeksoft.ksoup.Ksoup
 import com.fleeksoft.ksoup.nodes.Document
 
-/** Parses only public catalog metadata. Scripts, players and media URLs are intentionally ignored. */
+/** Parses public catalog metadata only. Scripts, players and media URLs are intentionally ignored. */
 internal object YinghuaHtmlParser {
     private val workPath = Regex("^/p/(\\d+)/?$")
     private val episodePath = Regex("^/v/(\\d+)-(\\d+)-(\\d+)/?$")
     private const val MAX_EPISODES = 5_000
+    private const val DEFAULT_SOURCE_ID = "yinghua"
+    private const val DEFAULT_SOURCE_NAME = "樱花动漫"
+    private const val DEFAULT_BASE_URI = "https://yinghuadongman.org.cn"
 
-    fun parseSummaries(html: String, allowEmpty: Boolean = false): List<WorkSummary> = parse(html) { document ->
+    fun parseSummaries(
+        html: String,
+        allowEmpty: Boolean = false,
+        sourceId: String = DEFAULT_SOURCE_ID,
+        sourceName: String = DEFAULT_SOURCE_NAME,
+        baseUri: String = DEFAULT_BASE_URI,
+    ): List<WorkSummary> = parse(html, sourceName, baseUri) { document ->
         val cards = document.select("article.u-movie")
         val items = cards.mapNotNull { card ->
             val link = card.selectFirst("a[href^=\"/p/\"]") ?: return@mapNotNull null
@@ -38,20 +47,34 @@ internal object YinghuaHtmlParser {
                     .firstOrNull(String::isNotEmpty)
             }
             WorkSummary(
-                id = workId(workId),
+                id = contentIdForWork(sourceId, workId),
                 type = ContentType.ANIME,
                 title = title,
                 coverUrl = safeRemoteUrl(cover.orEmpty()),
             )
         }.distinctBy { it.id }
-        if (items.isEmpty() && !allowEmpty) invalid("樱花动漫目录缺少可识别的作品卡片。")
-        if (cards.isNotEmpty() && items.isEmpty()) invalid("樱花动漫目录结构已变化，未解析出有效作品。")
+        if (items.isEmpty()) {
+            if (!allowEmpty) invalid("$sourceName 目录缺少可识别的作品卡片。")
+            if (!isRecognizedEmptySearch(document)) {
+                invalid("$sourceName 搜索页面结构无法识别，不能确认这是正常的空搜索结果。")
+            }
+        }
+        if (cards.isNotEmpty() && items.isEmpty()) {
+            invalid("$sourceName 目录结构与当前樱花模板不兼容，未解析出有效作品。")
+        }
         items
     }
 
-    fun parseDetail(html: String, expectedWorkId: String): WorkDetail = parse(html) { document ->
-        requireNumericId(expectedWorkId)
+    fun parseDetail(
+        html: String,
+        expectedWorkId: String,
+        sourceId: String = DEFAULT_SOURCE_ID,
+        sourceName: String = DEFAULT_SOURCE_NAME,
+        baseUri: String = DEFAULT_BASE_URI,
+    ): WorkDetail = parse(html, sourceName, baseUri) { document ->
+        requireNumericId(expectedWorkId, sourceName)
         val info = document.selectFirst(".video_info")
+            ?: invalid("$sourceName 详情页缺少樱花模板的作品信息区域。")
         val heading = document.selectFirst("h1.article-title")?.text().orEmpty()
         val rawNamedTitle = info?.selectFirst("h4")?.text().orEmpty().replace("名称：", "名称:")
         val namedTitle = rawNamedTitle.substringAfter("名称:", rawNamedTitle)
@@ -62,9 +85,12 @@ internal object YinghuaHtmlParser {
         val title = namedTitle.ifBlank {
             heading.trim().removeSuffix("在线观看").trim()
         }
-        if (title.isBlank()) invalid("樱花动漫详情缺少作品名称。")
+        if (title.isBlank()) invalid("$sourceName 详情缺少作品名称。")
+        if (document.selectFirst(".video_box, .article-content") == null) {
+            invalid("$sourceName 详情页缺少预期的作品内容容器。")
+        }
 
-        val infoText = info?.text().orEmpty().replace('：', ':')
+        val infoText = info.text().replace('：', ':')
         val authors = metadataValue(infoText, "主演:", listOf("类型:", "国家/地区:", "语言:", "首播:", "评分:"))
             .split('/', '、', ',', '，')
             .map(String::trim)
@@ -76,13 +102,14 @@ internal object YinghuaHtmlParser {
         ).filter(String::isNotBlank).distinct()
         val image = document.selectFirst(".video_img img")
         val summary = WorkSummary(
-            id = workId(expectedWorkId),
+            id = contentIdForWork(sourceId, expectedWorkId),
             type = ContentType.ANIME,
             title = title,
             authors = authors,
             coverUrl = safeRemoteUrl(image?.attr("src").orEmpty()),
         )
 
+        // This intentionally reads episode labels and IDs only. It never follows episode links.
         val episodeLinks = document.select("#video_list_li a[href^=\"/v/\"], .video_list_li a[href^=\"/v/\"]")
         val parsed = episodeLinks.mapNotNull { link ->
             val match = episodePath.matchEntire(link.attr("href").trim()) ?: return@mapNotNull null
@@ -91,17 +118,17 @@ internal object YinghuaHtmlParser {
             val episodeNumber = number.toIntOrNull() ?: return@mapNotNull null
             val lineNumber = line.toIntOrNull() ?: return@mapNotNull null
             lineNumber to Episode(
-                id = EpisodeId("yinghua:$expectedWorkId:$lineNumber:$episodeNumber"),
-                seasonId = SeasonId("yinghua:$expectedWorkId:$lineNumber"),
+                id = EpisodeId("$sourceId:$expectedWorkId:$lineNumber:$episodeNumber"),
+                seasonId = SeasonId("$sourceId:$expectedWorkId:$lineNumber"),
                 title = link.text().trim().ifBlank { "第 $episodeNumber 集" },
                 number = episodeNumber,
             )
         }.distinctBy { it.second.id }.sortedWith(compareBy({ it.first }, { it.second.number }, { it.second.id.value }))
-        if (episodeLinks.isNotEmpty() && parsed.isEmpty()) invalid("樱花动漫剧集链接结构已变化。")
-        if (parsed.size > MAX_EPISODES) invalid("樱花动漫剧集数量超过当前安全上限。")
+        if (episodeLinks.isNotEmpty() && parsed.isEmpty()) invalid("$sourceName 分集链接结构与当前樱花模板不兼容。")
+        if (parsed.size > MAX_EPISODES) invalid("$sourceName 分集数量超过当前安全上限。")
         val seasons = parsed.map { it.first }.distinct().map { line ->
             Season(
-                id = SeasonId("yinghua:$expectedWorkId:$line"),
+                id = SeasonId("$sourceId:$expectedWorkId:$line"),
                 title = "播放线路 $line",
                 number = line,
             )
@@ -115,6 +142,24 @@ internal object YinghuaHtmlParser {
         )
     }
 
+    /** Empty search results are accepted only when the page exposes a known empty-state marker. */
+    private fun isRecognizedEmptySearch(document: Document): Boolean {
+        if (document.selectFirst(
+                ".search-null, .search-empty, .no-result, .no-results, .empty-result, " +
+                    "#search-empty, [data-empty-results]",
+            ) != null
+        ) return true
+
+        val visibleText = document.body()?.text().orEmpty()
+        return listOf(
+            "没有找到相关作品",
+            "未找到相关作品",
+            "没有搜索到相关内容",
+            "暂无搜索结果",
+            "没有相关结果",
+        ).any(visibleText::contains)
+    }
+
     private fun metadataValue(text: String, label: String, following: List<String>): String {
         val start = text.indexOf(label)
         if (start < 0) return ""
@@ -123,14 +168,14 @@ internal object YinghuaHtmlParser {
         return value.substring(0, end).trim()
     }
 
-    private fun workId(value: String): ContentId {
-        requireNumericId(value)
-        return ContentId("yinghua:anime:$value")
+    private fun contentIdForWork(sourceId: String, value: String): ContentId {
+        requireNumericId(value, sourceId)
+        return ContentId("$sourceId:anime:$value")
     }
 
-    private fun requireNumericId(value: String) {
+    private fun requireNumericId(value: String, sourceName: String) {
         if (value.isEmpty() || value.length > 10 || value.any { !it.isDigit() }) {
-            throw ProviderException(ProviderException.Reason.NOT_FOUND, "樱花动漫作品 ID 无效。")
+            throw ProviderException(ProviderException.Reason.NOT_FOUND, "$sourceName 作品 ID 无效。")
         }
     }
 
@@ -138,14 +183,14 @@ internal object YinghuaHtmlParser {
 
     private fun invalid(message: String): Nothing = throw ProviderException(ProviderException.Reason.INVALID_DATA, message)
 
-    private fun <T> parse(html: String, block: (Document) -> T): T {
-        if (html.isBlank()) invalid("樱花动漫返回了空页面。")
+    private fun <T> parse(html: String, sourceName: String, baseUri: String, block: (Document) -> T): T {
+        if (html.isBlank()) invalid("$sourceName 返回了空页面。")
         return try {
-            block(Ksoup.parse(html = html, baseUri = "https://yinghuadongman.org.cn"))
+            block(Ksoup.parse(html = html, baseUri = baseUri))
         } catch (failure: ProviderException) {
             throw failure
         } catch (failure: Throwable) {
-            throw ProviderException(ProviderException.Reason.INVALID_DATA, "樱花动漫 HTML 无法解析。", failure)
+            throw ProviderException(ProviderException.Reason.INVALID_DATA, "$sourceName HTML 无法解析。", failure)
         }
     }
 }

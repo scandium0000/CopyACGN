@@ -6,6 +6,7 @@ import com.copyacgn.data.provider.anime.AnimeSourceSettingsStore
 import com.copyacgn.data.provider.bangumi.BangumiProvider
 import com.copyacgn.data.provider.copymanga.CopyMangaMirrorSettingsStore
 import com.copyacgn.data.provider.copymanga.CopyMangaProvider
+import com.copyacgn.data.provider.yinghua.SakuraCompatibleAnimeProvider
 import com.copyacgn.data.provider.yinghua.YinghuaProvider
 import com.copyacgn.domain.model.ContentId
 import com.copyacgn.domain.model.ContentStructure
@@ -30,27 +31,52 @@ import kotlinx.coroutines.coroutineScope
 
 interface BuiltInBranchProvider : CatalogProvider, SearchProvider
 
+/** Common contract for independently selectable anime metadata adapters. */
+interface BuiltInAnimeProvider : BuiltInBranchProvider, WorkDetailProvider, ContentStructureProvider {
+    // Built-in anime adapters guarantee resolved detail/structure records once their IDs validate.
+    override suspend fun workDetail(contentId: ContentId): WorkDetail
+    override suspend fun contentStructure(contentId: ContentId): ContentStructure
+    fun close() {}
+}
+
 /**
  * The built-in aggregate keeps manga/novel mirrors separate from anime metadata providers.
  * Anime providers are selected as independent adapters; they are not treated as URL mirrors.
  */
 class BuiltInProvider(
     private val copyProvider: CopyMangaProvider = CopyMangaProvider(),
-    private val animeProvider: YinghuaProvider = YinghuaProvider(),
+    private val animeProvider: BuiltInAnimeProvider = YinghuaProvider(),
     private val bangumiProvider: BangumiProvider? = null,
+    private val additionalAnimeProviders: Map<String, BuiltInAnimeProvider> = defaultAnimeProviders(),
 ) : CatalogProvider, SearchProvider, WorkDetailProvider, ContentStructureProvider, FilterOptionsProvider {
     /** Shared by the manga and light-novel branches; MAPI and API selections remain independent. */
     val mirrorSettings = CopyMangaMirrorSettingsStore()
 
+    private val bangumiBranchProvider = bangumiProvider?.let(::BangumiBranchAdapter)
+
+    /** All independently registered anime adapters, keyed by their stable Provider ID. */
+    private val registeredAnimeProviders: Map<String, BuiltInAnimeProvider> = buildMap {
+        require(animeProvider.descriptor.id.value == AnimeSourceCatalog.YINGHUA_ID) {
+            "The primary anime provider must use the Yinghua ID."
+        }
+        put(AnimeSourceCatalog.YINGHUA_ID, animeProvider)
+        additionalAnimeProviders.forEach { (sourceId, provider) ->
+            require(sourceId == provider.descriptor.id.value) {
+                "Anime Provider map key must match descriptor ID: $sourceId"
+            }
+            require(!containsKey(sourceId)) { "Duplicate anime Provider ID: $sourceId" }
+            put(sourceId, provider)
+        }
+        bangumiBranchProvider?.let { provider ->
+            require(!containsKey(AnimeSourceCatalog.BANGUMI_ID)) { "Duplicate anime Provider ID: bangumi" }
+            put(AnimeSourceCatalog.BANGUMI_ID, provider)
+        }
+    }
+
     /** Independent selector for registered anime metadata adapters. */
     val animeSourceSettings = AnimeSourceSettingsStore(
-        availableSourceIds = buildSet {
-            add(AnimeSourceCatalog.YINGHUA_ID)
-            if (bangumiProvider != null) add(AnimeSourceCatalog.BANGUMI_ID)
-        },
+        availableSourceIds = registeredAnimeProviders.keys,
     )
-
-    private val bangumiBranchProvider = bangumiProvider?.let(::BangumiBranchAdapter)
 
     val availableAnimeSources: List<AnimeSourceOption>
         get() = AnimeSourceCatalog.availableSources(animeSourceSettings.availableSourceIds)
@@ -94,38 +120,35 @@ class BuiltInProvider(
 
     override suspend fun workDetail(contentId: ContentId): WorkDetail = when {
         contentId.value.startsWith("copymanga:") -> copyProvider.workDetail(contentId)
-        contentId.value.startsWith("yinghua:") -> animeProvider.workDetail(contentId)
-        contentId.value.startsWith("bangumi:") -> requireBangumiBranch().workDetail(contentId)
-        else -> throw ProviderException(ProviderException.Reason.NOT_FOUND, "内置数据源无法识别该作品 ID。")
+        else -> animeProviderForContentId(contentId).workDetail(contentId)
     }
 
     override suspend fun contentStructure(contentId: ContentId): ContentStructure = when {
         contentId.value.startsWith("copymanga:") -> copyProvider.contentStructure(contentId)
-        contentId.value.startsWith("yinghua:") -> animeProvider.contentStructure(contentId)
-        contentId.value.startsWith("bangumi:") -> requireBangumiBranch().contentStructure(contentId)
-        else -> throw ProviderException(ProviderException.Reason.NOT_FOUND, "内置数据源无法识别该作品 ID。")
+        else -> animeProviderForContentId(contentId).contentStructure(contentId)
     }
 
     fun close() {
         copyProvider.close()
-        animeProvider.close()
+        registeredAnimeProviders.values.distinct()
+            .filter { it !== bangumiBranchProvider }
+            .forEach { it.close() }
         // BangumiProvider is owned and closed by App(), because it is also registered
         // as a standalone Provider for users who want to select it globally.
     }
 
-    private fun activeAnimeProvider(sourceId: String): BuiltInBranchProvider = when (sourceId) {
-        AnimeSourceCatalog.YINGHUA_ID -> animeProvider
-        AnimeSourceCatalog.BANGUMI_ID -> requireBangumiBranch()
-        else -> throw ProviderException(
-            ProviderException.Reason.UNSUPPORTED_CAPABILITY,
-            "当前动漫目录源尚未注册适配器。",
+    private fun animeProviderForContentId(contentId: ContentId): BuiltInAnimeProvider {
+        val sourceId = contentId.value.substringBefore(':')
+        return registeredAnimeProviders[sourceId] ?: throw ProviderException(
+            ProviderException.Reason.NOT_FOUND,
+            "内置数据源无法识别该作品 ID。",
         )
     }
 
-    private fun requireBangumiBranch(): BangumiBranchAdapter = bangumiBranchProvider
+    private fun activeAnimeProvider(sourceId: String): BuiltInAnimeProvider = registeredAnimeProviders[sourceId]
         ?: throw ProviderException(
             ProviderException.Reason.UNSUPPORTED_CAPABILITY,
-            "Bangumi 动漫元数据适配器尚未注入。",
+            "当前动漫目录源尚未注册适配器。",
         )
 
     private suspend fun route(
@@ -235,12 +258,10 @@ class BuiltInProvider(
         load: suspend (BuiltInBranchProvider, PageRequest) -> Page<WorkSummary>,
     ): Page<WorkSummary> {
         val type = requireNotNull(request.type)
-        // An anime cursor is namespaced by its source ID. This prevents a Bangumi
-        // offset from being passed to Yinghua (or vice versa) after a source switch.
+        // An anime cursor is namespaced by its source ID. This prevents a cursor
+        // from one site being resumed against another selected site.
         val animeSourceId = if (type == ContentType.ANIME) animeSourceSettings.state.value.sourceId else null
         val expectedPrefix = animeSourceId?.let { "anime:$it" } ?: "copy"
-        // Snapshot the selected adapter once so settings changes cannot swap providers
-        // between cursor validation, capability validation, and the actual request.
         val provider: BuiltInBranchProvider = if (animeSourceId != null) {
             activeAnimeProvider(animeSourceId)
         } else {
@@ -327,7 +348,7 @@ class BuiltInProvider(
 
     private class BangumiBranchAdapter(
         private val delegate: BangumiProvider,
-    ) : BuiltInBranchProvider, WorkDetailProvider, ContentStructureProvider, FilterOptionsProvider {
+    ) : BuiltInAnimeProvider, FilterOptionsProvider {
         override val descriptor: ProviderDescriptor = delegate.descriptor
         override suspend fun catalog(request: PageRequest): Page<WorkSummary> = delegate.catalog(request)
         override suspend fun search(query: String, request: PageRequest): Page<WorkSummary> = delegate.search(query, request)
@@ -340,3 +361,31 @@ class BuiltInProvider(
         val PROVIDER_ID = ProviderId("builtin")
     }
 }
+
+private fun defaultAnimeProviders(): Map<String, BuiltInAnimeProvider> = listOf(
+    SakuraCompatibleAnimeProvider(
+        sourceId = AnimeSourceCatalog.AGE_ID,
+        sourceName = "AGE 动漫",
+        baseUrl = "https://agedm.io",
+    ),
+    SakuraCompatibleAnimeProvider(
+        sourceId = AnimeSourceCatalog.GUGUFAN_ID,
+        sourceName = "咕咕番",
+        baseUrl = "https://gugu.fan",
+    ),
+    SakuraCompatibleAnimeProvider(
+        sourceId = AnimeSourceCatalog.DILIDILI_ID,
+        sourceName = "嘀哩嘀哩",
+        baseUrl = "https://dilidili.io",
+    ),
+    SakuraCompatibleAnimeProvider(
+        sourceId = AnimeSourceCatalog.CRCEF_ID,
+        sourceName = "CRCEF",
+        baseUrl = "https://crcef.com.cn",
+    ),
+    SakuraCompatibleAnimeProvider(
+        sourceId = AnimeSourceCatalog.OMOFUN_ID,
+        sourceName = "OmoFun",
+        baseUrl = "https://omofun.in",
+    ),
+).associateBy { it.descriptor.id.value }
