@@ -1,6 +1,7 @@
 package com.copyacgn.data.provider.yinghua
 
 import com.copyacgn.domain.model.ContentId
+import com.copyacgn.domain.model.ContentStructure
 import com.copyacgn.domain.model.ContentType
 import com.copyacgn.domain.provider.PageRequest
 import com.copyacgn.domain.provider.ProviderCapability
@@ -50,7 +51,10 @@ class SakuraCompatibleAnimeProviderTest {
             assertEquals("age:anime:71106", catalog.items.first().id.value)
             assertEquals("age:anime:64368", search.items.single().id.value)
             assertEquals("age:anime:71106", detail.summary.id.value)
-            assertEquals("age:71106:1:1", detail.structure.episodes.first().id.value)
+
+            val animeStructure = detail.structure as ContentStructure.Anime
+            assertEquals("age:71106:1:1", animeStructure.episodes.first().id.value)
+
             assertEquals(listOf("agedm.io", "agedm.io", "agedm.io"), hosts)
             assertEquals(listOf("/", "/u", "/p/71106"), paths)
         } finally {
