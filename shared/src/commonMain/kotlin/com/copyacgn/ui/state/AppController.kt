@@ -15,11 +15,13 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 enum class AppTab(val label: String) { HOME("首页"), CATEGORY("分类"), RANK("排行"), LIBRARY("书架"), PROFILE("我的") }
+
 sealed interface AppDestination {
     data object Main : AppDestination
     data object Search : AppDestination
     data class Detail(val contentId: ContentId) : AppDestination
 }
+
 data class AppUiState(
     val destination: AppDestination = AppDestination.Main,
     val selectedTab: AppTab = AppTab.HOME,
@@ -46,6 +48,7 @@ data class AppUiState(
     val supportsSelectedType get() = selectedType == null || selectedType in providerSupportedTypes
     val libraryIds get() = library.mapTo(mutableSetOf()) { it.contentId }
 }
+
 class AppController(
     private val scope: CoroutineScope,
     private val catalogRepository: CatalogRepository,
@@ -53,62 +56,131 @@ class AppController(
     private val progressRepository: ProgressRepository,
     private val providerRegistry: ProviderRegistry,
     initialProviderId: ProviderId,
+    private val autoLoadCatalog: Boolean = true,
 ) {
-    constructor(scope: CoroutineScope) : this(scope, listOf(MockProvider()))
-    constructor(scope: CoroutineScope, providers: List<Provider>) : this(
-        scope, ProviderCatalogRepository(ProviderRegistry(providers)), InMemoryLibraryRepository(),
-        InMemoryProgressRepository(), ProviderRegistry(providers), providers.first().descriptor.id,
+    constructor(scope: CoroutineScope) : this(scope, listOf(MockProvider()), autoLoadCatalog = true)
+
+    constructor(
+        scope: CoroutineScope,
+        providers: List<Provider>,
+        autoLoadCatalog: Boolean = true,
+    ) : this(
+        scope,
+        ProviderCatalogRepository(ProviderRegistry(providers)),
+        InMemoryLibraryRepository(),
+        InMemoryProgressRepository(),
+        ProviderRegistry(providers),
+        providers.first().descriptor.id,
+        autoLoadCatalog,
     )
+
     private val initialDescriptor = providerRegistry.get(initialProviderId).descriptor
-    private val _state = MutableStateFlow(AppUiState(
-        availableProviders = providerRegistry.descriptors(), currentProviderId = initialDescriptor.id,
-        providerDisplayName = initialDescriptor.displayName, providerCapabilities = initialDescriptor.capabilities,
-        providerSupportedTypes = initialDescriptor.supportedTypes,
-    ))
+    private val _state = MutableStateFlow(
+        AppUiState(
+            availableProviders = providerRegistry.descriptors(),
+            currentProviderId = initialDescriptor.id,
+            providerDisplayName = initialDescriptor.displayName,
+            providerCapabilities = initialDescriptor.capabilities,
+            providerSupportedTypes = initialDescriptor.supportedTypes,
+        ),
+    )
     val state: StateFlow<AppUiState> = _state.asStateFlow()
+
     private var catalogJob: Job? = null
     private var searchJob: Job? = null
     private var detailJob: Job? = null
     private var catalogGeneration = 0L
+    private var catalogRequestedProviderId: ProviderId? = null
     private var searchGeneration = 0L
     private var detailGeneration = 0L
+
     init {
-        scope.launch { libraryRepository.observeEntries().collect { entries -> _state.update { it.copy(library = entries) } } }
-        scope.launch { progressRepository.observeAll().collect { values -> _state.update { it.copy(progress = values.associateBy { p -> p.contentId }) } } }
+        scope.launch {
+            libraryRepository.observeEntries().collect { entries ->
+                _state.update { it.copy(library = entries) }
+            }
+        }
+        scope.launch {
+            progressRepository.observeAll().collect { values ->
+                _state.update { it.copy(progress = values.associateBy { progress -> progress.contentId }) }
+            }
+        }
+        if (autoLoadCatalog) refreshCatalog()
+    }
+
+    /** Loads the legacy mixed catalog at most once per Provider unless explicitly refreshed. */
+    fun ensureCatalogLoaded() {
+        val providerId = _state.value.currentProviderId
+        if (catalogRequestedProviderId == providerId || _state.value.isCatalogLoading) return
         refreshCatalog()
     }
+
+    /** Explicit refresh always starts a new request, including after a previous failure. */
     fun refreshCatalog() {
         val generation = ++catalogGeneration
         val providerId = _state.value.currentProviderId
+        catalogRequestedProviderId = providerId
         catalogJob?.cancel()
         catalogJob = scope.launch {
             _state.update { it.copy(isCatalogLoading = true, errorMessage = null) }
-            runCatching { catalogRepository.catalog(providerId) }.onSuccess { page ->
-                if (generation == catalogGeneration) _state.update { it.copy(catalog = page.items, isCatalogLoading = false) }
-            }.onFailure { error ->
-                if (error !is CancellationException && generation == catalogGeneration) setError(error) { it.copy(isCatalogLoading = false) }
-            }
+            runCatching { catalogRepository.catalog(providerId) }
+                .onSuccess { page ->
+                    if (generation == catalogGeneration) {
+                        _state.update { it.copy(catalog = page.items, isCatalogLoading = false) }
+                    }
+                }
+                .onFailure { error ->
+                    if (error !is CancellationException && generation == catalogGeneration) {
+                        setError(error) { it.copy(isCatalogLoading = false) }
+                    }
+                }
         }
     }
+
     fun selectProvider(providerId: ProviderId) {
         if (providerId == _state.value.currentProviderId) return
         val descriptor = providerRegistry.get(providerId).descriptor
         invalidateContentRequests()
-        _state.update { it.copy(
-            destination = AppDestination.Main, selectedTab = AppTab.HOME, catalog = emptyList(), detail = null,
-            selectedType = it.selectedType?.takeIf { selectedType -> selectedType in descriptor.supportedTypes },
-            query = "", searchResults = emptyList(), hasSearched = false, isCatalogLoading = false,
-            isSearching = false, isDetailLoading = false, errorMessage = null, currentProviderId = descriptor.id,
-            providerDisplayName = descriptor.displayName, providerCapabilities = descriptor.capabilities,
-            providerSupportedTypes = descriptor.supportedTypes,
-        ) }
-        refreshCatalog()
+        _state.update {
+            it.copy(
+                destination = AppDestination.Main,
+                selectedTab = AppTab.HOME,
+                catalog = emptyList(),
+                detail = null,
+                selectedType = it.selectedType?.takeIf { selectedType -> selectedType in descriptor.supportedTypes },
+                query = "",
+                searchResults = emptyList(),
+                hasSearched = false,
+                isCatalogLoading = false,
+                isSearching = false,
+                isDetailLoading = false,
+                errorMessage = null,
+                currentProviderId = descriptor.id,
+                providerDisplayName = descriptor.displayName,
+                providerCapabilities = descriptor.capabilities,
+                providerSupportedTypes = descriptor.supportedTypes,
+            )
+        }
+        catalogRequestedProviderId = null
+        if (autoLoadCatalog) refreshCatalog()
     }
-    fun selectTab(tab: AppTab) { _state.update { it.copy(selectedTab = tab, destination = AppDestination.Main, errorMessage = null) } }
+
+    fun selectTab(tab: AppTab) {
+        _state.update { it.copy(selectedTab = tab, destination = AppDestination.Main, errorMessage = null) }
+    }
+
     fun selectType(type: ContentType?) {
         _state.update { it.copy(selectedType = type) }
         if (_state.value.destination == AppDestination.Search && _state.value.query.isNotBlank()) submitSearch()
     }
+
+    /** Creates a home controller with independent catalog requests for each content type. */
+    fun newHomeController(homeScope: CoroutineScope): HomeController = HomeController(
+        scope = homeScope,
+        catalogRepository = catalogRepository,
+        currentProviderId = { _state.value.currentProviderId },
+        supportedTypes = { _state.value.providerSupportedTypes },
+    )
 
     /** Creates a search controller bound to the currently selected Provider. */
     fun newSearchController(searchScope: CoroutineScope): SearchController = SearchController(
@@ -128,18 +200,33 @@ class AppController(
         initialSelectedType = { _state.value.selectedType },
     )
 
-    fun openSearch() { _state.update { it.copy(destination = AppDestination.Search, errorMessage = null) } }
-    fun updateQuery(query: String) {
-        searchJob?.cancel(); searchGeneration++
-        _state.update { it.copy(query = query, searchResults = emptyList(), hasSearched = false, isSearching = false, errorMessage = null) }
+    fun openSearch() {
+        _state.update { it.copy(destination = AppDestination.Search, errorMessage = null) }
     }
+
+    fun updateQuery(query: String) {
+        searchJob?.cancel()
+        searchGeneration++
+        _state.update {
+            it.copy(
+                query = query,
+                searchResults = emptyList(),
+                hasSearched = false,
+                isSearching = false,
+                errorMessage = null,
+            )
+        }
+    }
+
     fun submitSearch() {
         val query = _state.value.query.trim()
         if (query.isEmpty()) return
         if (!_state.value.supportsSelectedType) {
             searchJob?.cancel()
             searchGeneration++
-            _state.update { it.copy(searchResults = emptyList(), hasSearched = true, isSearching = false, errorMessage = null) }
+            _state.update {
+                it.copy(searchResults = emptyList(), hasSearched = true, isSearching = false, errorMessage = null)
+            }
             return
         }
         val generation = ++searchGeneration
@@ -152,42 +239,103 @@ class AppController(
                 catalogRepository.search(providerId, query, PageRequest(type = type)).items
                     .filter { type == null || it.type == type }
             }
-                .onSuccess { results -> if (generation == searchGeneration) _state.update { it.copy(searchResults = results, isSearching = false) } }
-                .onFailure { error -> if (error !is CancellationException && generation == searchGeneration) setError(error) { it.copy(isSearching = false) } }
+                .onSuccess { results ->
+                    if (generation == searchGeneration) {
+                        _state.update { it.copy(searchResults = results, isSearching = false) }
+                    }
+                }
+                .onFailure { error ->
+                    if (error !is CancellationException && generation == searchGeneration) {
+                        setError(error) { it.copy(isSearching = false) }
+                    }
+                }
         }
     }
+
     fun openWork(contentId: ContentId) {
         val generation = ++detailGeneration
         val providerId = _state.value.currentProviderId
         detailJob?.cancel()
-        _state.update { it.copy(destination = AppDestination.Detail(contentId), detail = null, isDetailLoading = true, errorMessage = null) }
+        _state.update {
+            it.copy(
+                destination = AppDestination.Detail(contentId),
+                detail = null,
+                isDetailLoading = true,
+                errorMessage = null,
+            )
+        }
         detailJob = scope.launch {
             runCatching { catalogRepository.workDetail(providerId, contentId) }
-                .onSuccess { detail -> if (generation == detailGeneration) _state.update { it.copy(detail = detail, isDetailLoading = false) } }
-                .onFailure { error -> if (error !is CancellationException && generation == detailGeneration) setError(error) { it.copy(isDetailLoading = false) } }
+                .onSuccess { detail ->
+                    if (generation == detailGeneration) {
+                        _state.update { it.copy(detail = detail, isDetailLoading = false) }
+                    }
+                }
+                .onFailure { error ->
+                    if (error !is CancellationException && generation == detailGeneration) {
+                        setError(error) { it.copy(isDetailLoading = false) }
+                    }
+                }
         }
     }
+
     fun navigateBack() {
-        detailGeneration++; searchGeneration++; detailJob?.cancel(); searchJob?.cancel()
-        _state.update { it.copy(destination = AppDestination.Main, detail = null, isDetailLoading = false, isSearching = false, errorMessage = null) }
+        detailGeneration++
+        searchGeneration++
+        detailJob?.cancel()
+        searchJob?.cancel()
+        _state.update {
+            it.copy(
+                destination = AppDestination.Main,
+                detail = null,
+                isDetailLoading = false,
+                isSearching = false,
+                errorMessage = null,
+            )
+        }
     }
+
     fun toggleCurrentLibraryEntry() {
         val contentId = _state.value.detail?.summary?.id ?: return
         scope.launch {
-            if (contentId in _state.value.libraryIds) libraryRepository.remove(contentId)
-            else libraryRepository.add(LibraryEntry(contentId, addedAtEpochMs = (_state.value.library.maxOfOrNull { it.addedAtEpochMs } ?: 0) + 1))
+            if (contentId in _state.value.libraryIds) {
+                libraryRepository.remove(contentId)
+            } else {
+                libraryRepository.add(
+                    LibraryEntry(
+                        contentId,
+                        addedAtEpochMs = (_state.value.library.maxOfOrNull { it.addedAtEpochMs } ?: 0) + 1,
+                    ),
+                )
+            }
         }
     }
-    fun setPinned(contentId: ContentId, pinned: Boolean) { scope.launch { libraryRepository.setPinned(contentId, pinned) } }
-    fun setDarkThemeOverride(enabled: Boolean?) { _state.update { it.copy(darkThemeOverride = enabled) } }
-    fun dismissError() { _state.update { it.copy(errorMessage = null) } }
-    private fun invalidateContentRequests() {
-        catalogGeneration++; searchGeneration++; detailGeneration++
-        catalogJob?.cancel(); searchJob?.cancel(); detailJob?.cancel()
+
+    fun setPinned(contentId: ContentId, pinned: Boolean) {
+        scope.launch { libraryRepository.setPinned(contentId, pinned) }
     }
+
+    fun setDarkThemeOverride(enabled: Boolean?) {
+        _state.update { it.copy(darkThemeOverride = enabled) }
+    }
+
+    fun dismissError() {
+        _state.update { it.copy(errorMessage = null) }
+    }
+
+    private fun invalidateContentRequests() {
+        catalogGeneration++
+        searchGeneration++
+        detailGeneration++
+        catalogJob?.cancel()
+        searchJob?.cancel()
+        detailJob?.cancel()
+    }
+
     private fun setError(error: Throwable, updateLoading: (AppUiState) -> AppUiState) {
         _state.update { updateLoading(it).copy(errorMessage = error.friendlyMessage()) }
     }
+
     private fun Throwable.friendlyMessage(): String {
         if (this is ProviderException) return when (reason) {
             ProviderException.Reason.NOT_FOUND -> "没有找到对应作品或数据源。"

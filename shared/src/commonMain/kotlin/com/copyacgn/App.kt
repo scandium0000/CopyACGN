@@ -4,12 +4,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.List
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.automirrored.rounded.List
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,12 +43,18 @@ import com.copyacgn.data.provider.MockProvider
 import com.copyacgn.data.provider.bangumi.BangumiProvider
 import com.copyacgn.data.repository.InMemoryProviderNetworkSettingsRepository
 import com.copyacgn.domain.model.ContentId
+import com.copyacgn.domain.model.ContentType
 import com.copyacgn.domain.model.ProviderId
 import com.copyacgn.ui.components.ErrorBanner
 import com.copyacgn.ui.components.LoadingState
+import com.copyacgn.ui.screens.AboutScreen
+import com.copyacgn.ui.screens.AppearanceSettingsScreen
 import com.copyacgn.ui.screens.CategoryScreen
 import com.copyacgn.ui.screens.CollectionContent
+import com.copyacgn.ui.screens.DataSourceManagementScreen
 import com.copyacgn.ui.screens.DetailScreen
+import com.copyacgn.ui.screens.HomeMoreScreen
+import com.copyacgn.ui.screens.HomeScreen
 import com.copyacgn.ui.screens.LibraryScreen
 import com.copyacgn.ui.screens.NetworkToolboxScreen
 import com.copyacgn.ui.screens.ProfileScreen
@@ -59,6 +65,8 @@ import com.copyacgn.ui.state.AppTab
 import com.copyacgn.ui.state.AppUiState
 import com.copyacgn.ui.state.CategoryController
 import com.copyacgn.ui.state.CategoryUiState
+import com.copyacgn.ui.state.HomeController
+import com.copyacgn.ui.state.HomeUiState
 import com.copyacgn.ui.state.NetworkToolboxController
 import com.copyacgn.ui.state.SearchController
 import com.copyacgn.ui.theme.CopyAcgnTheme
@@ -77,6 +85,10 @@ import kotlin.time.ExperimentalTime
 @Serializable data object SearchRoute
 @Serializable data class DetailRoute(val contentId: String)
 @Serializable data object NetworkToolboxRoute
+@Serializable data class HomeMoreRoute(val contentType: String)
+@Serializable data object DataSourceManagementRoute
+@Serializable data object AppearanceSettingsRoute
+@Serializable data object AboutRoute
 
 @OptIn(ExperimentalTime::class)
 @Composable
@@ -109,19 +121,25 @@ fun App() {
         NetworkToolboxController(scope, networkSettingsRepository, networkProbe)
     }
     val controller = remember {
-        AppController(scope, listOf(builtInProvider, MockProvider(), bangumiProvider))
+        // Home now loads manga, novels and anime through independent shelf requests.
+        // The legacy mixed catalog is requested lazily for Rank and Library only.
+        AppController(
+            scope,
+            listOf(builtInProvider, MockProvider(), bangumiProvider),
+            autoLoadCatalog = false,
+        )
     }
+    val homeController = remember(controller) { controller.newHomeController(scope) }
     val categoryController = remember(controller) { controller.newCategoryController(scope) }
-    // Search state belongs to the app/navigation flow, not to the Search composable's
-    // temporary composition lifetime. This preserves it while Detail is on top.
+    // Search state belongs to the app/navigation flow, not to the Search composable's temporary composition lifetime.
     val searchController = remember(controller) { controller.newSearchController(scope) }
 
     LaunchedEffect(searchController) {
-        // Also initialize Provider capabilities when Navigation restores Search after process recreation.
         searchController.beginSession()
     }
 
     val state by controller.state.collectAsState()
+    val homeState by homeController.state.collectAsState()
     val categoryState by categoryController.state.collectAsState()
     val networkState by networkController.state.collectAsState()
 
@@ -130,6 +148,7 @@ fun App() {
         bangumiProvider,
         probeClient,
         networkController,
+        homeController,
         categoryController,
         searchController,
     ) {
@@ -137,6 +156,7 @@ fun App() {
             builtInProvider.close()
             bangumiProvider.close()
             networkController.close()
+            homeController.close()
             categoryController.close()
             searchController.close()
             probeClient.close()
@@ -153,8 +173,9 @@ fun App() {
                     MainTabDestination(
                         selectedTab = AppTab.HOME,
                         controller = controller,
-                        builtInProvider = builtInProvider,
                         state = state,
+                        homeController = homeController,
+                        homeState = homeState,
                         navController = navController,
                         categoryState = categoryState,
                         categoryController = categoryController,
@@ -165,8 +186,9 @@ fun App() {
                     MainTabDestination(
                         selectedTab = AppTab.CATEGORY,
                         controller = controller,
-                        builtInProvider = builtInProvider,
                         state = state,
+                        homeController = homeController,
+                        homeState = homeState,
                         navController = navController,
                         categoryState = categoryState,
                         categoryController = categoryController,
@@ -177,8 +199,9 @@ fun App() {
                     MainTabDestination(
                         selectedTab = AppTab.RANK,
                         controller = controller,
-                        builtInProvider = builtInProvider,
                         state = state,
+                        homeController = homeController,
+                        homeState = homeState,
                         navController = navController,
                         categoryState = categoryState,
                         categoryController = categoryController,
@@ -189,8 +212,9 @@ fun App() {
                     MainTabDestination(
                         selectedTab = AppTab.LIBRARY,
                         controller = controller,
-                        builtInProvider = builtInProvider,
                         state = state,
+                        homeController = homeController,
+                        homeState = homeState,
                         navController = navController,
                         categoryState = categoryState,
                         categoryController = categoryController,
@@ -201,8 +225,9 @@ fun App() {
                     MainTabDestination(
                         selectedTab = AppTab.PROFILE,
                         controller = controller,
-                        builtInProvider = builtInProvider,
                         state = state,
+                        homeController = homeController,
+                        homeState = homeState,
                         navController = navController,
                         categoryState = categoryState,
                         categoryController = categoryController,
@@ -237,7 +262,6 @@ fun App() {
                     }
                     DisposableEffect(contentId) {
                         onDispose {
-                            // A removed Detail entry may clean only the detail it owns.
                             if (controller.state.value.destination == AppDestination.Detail(contentId)) {
                                 controller.navigateBack()
                             }
@@ -261,6 +285,56 @@ fun App() {
                         onBack = { navController.popBackStack() },
                     )
                 }
+                composable<HomeMoreRoute> { entry ->
+                    val route = entry.toRoute<HomeMoreRoute>()
+                    val type = runCatching { ContentType.valueOf(route.contentType) }.getOrNull()
+                    if (type == null) {
+                        LoadingState()
+                    } else {
+                        HomeMoreScreen(
+                            type = type,
+                            state = homeState,
+                            controller = homeController,
+                            onBack = { navController.popBackStack() },
+                            onOpenWork = { work ->
+                                controller.openWork(work.id)
+                                navController.navigate(DetailRoute(work.id.value))
+                            },
+                        )
+                    }
+                }
+                composable<DataSourceManagementRoute> {
+                    DataSourceManagementScreen(
+                        state = state,
+                        onBack = { navController.popBackStack() },
+                        onSelectProvider = { providerId ->
+                            if (providerId != state.currentProviderId) {
+                                controller.selectProvider(providerId)
+                                navController.navigate(HomeRoute) {
+                                    popUpTo(navController.graph.findStartDestination().id) { saveState = false }
+                                    launchSingleTop = true
+                                }
+                            }
+                        },
+                        mirrorSettings = builtInProvider.mirrorSettings,
+                        animeSourceSettings = builtInProvider.animeSourceSettings,
+                        animeSourceOptions = builtInProvider.availableAnimeSources,
+                        onRefreshContent = {
+                            homeController.refresh()
+                            categoryController.refresh()
+                        },
+                    )
+                }
+                composable<AppearanceSettingsRoute> {
+                    AppearanceSettingsScreen(
+                        state = state,
+                        onBack = { navController.popBackStack() },
+                        onSelectTheme = controller::setDarkThemeOverride,
+                    )
+                }
+                composable<AboutRoute> {
+                    AboutScreen(onBack = { navController.popBackStack() })
+                }
             }
         }
     }
@@ -270,8 +344,9 @@ fun App() {
 private fun MainTabDestination(
     selectedTab: AppTab,
     controller: AppController,
-    builtInProvider: BuiltInProvider,
     state: AppUiState,
+    homeController: HomeController,
+    homeState: HomeUiState,
     navController: NavHostController,
     categoryState: CategoryUiState,
     categoryController: CategoryController,
@@ -279,8 +354,10 @@ private fun MainTabDestination(
 ) {
     LaunchedEffect(selectedTab) {
         controller.selectTab(selectedTab)
+        if (selectedTab == AppTab.RANK || selectedTab == AppTab.LIBRARY) {
+            controller.ensureCatalogLoaded()
+        }
     }
-    // Route identity is authoritative while the shared controller state catches up.
     val tabState = if (
         state.selectedTab == selectedTab && state.destination == AppDestination.Main
     ) state else state.copy(
@@ -288,10 +365,13 @@ private fun MainTabDestination(
         selectedTab = selectedTab,
         errorMessage = null,
     )
+
     MainScaffold(
         selectedTab = selectedTab,
         controller = controller,
         state = tabState,
+        homeController = homeController,
+        homeState = homeState,
         onOpenSearch = {
             searchController.beginSession()
             navController.navigate(SearchRoute)
@@ -301,19 +381,13 @@ private fun MainTabDestination(
             controller.openWork(workId)
             navController.navigate(DetailRoute(workId.value))
         },
+        onOpenHomeMore = { type -> navController.navigate(HomeMoreRoute(type.name)) },
+        onOpenDataSources = { navController.navigate(DataSourceManagementRoute) },
         onOpenNetworkToolbox = { navController.navigate(NetworkToolboxRoute) },
+        onOpenAppearance = { navController.navigate(AppearanceSettingsRoute) },
+        onOpenAbout = { navController.navigate(AboutRoute) },
         categoryState = categoryState,
         categoryController = categoryController,
-        builtInProvider = builtInProvider,
-        onSelectProvider = { providerId ->
-            if (providerId != state.currentProviderId) {
-                controller.selectProvider(providerId)
-                navController.navigate(HomeRoute) {
-                    popUpTo(navController.graph.findStartDestination().id) { saveState = false }
-                    launchSingleTop = true
-                }
-            }
-        },
     )
 }
 
@@ -322,15 +396,19 @@ private fun MainTabDestination(
 private fun MainScaffold(
     selectedTab: AppTab,
     controller: AppController,
-    builtInProvider: BuiltInProvider,
     state: AppUiState,
+    homeController: HomeController,
+    homeState: HomeUiState,
     onOpenSearch: () -> Unit,
     onNavigateTab: (AppTab) -> Unit,
     onOpenDetail: (ContentId) -> Unit,
+    onOpenHomeMore: (ContentType) -> Unit,
+    onOpenDataSources: () -> Unit,
     onOpenNetworkToolbox: () -> Unit,
+    onOpenAppearance: () -> Unit,
+    onOpenAbout: () -> Unit,
     categoryState: CategoryUiState,
     categoryController: CategoryController,
-    onSelectProvider: (ProviderId) -> Unit,
 ) {
     Scaffold(
         topBar = {
@@ -352,12 +430,19 @@ private fun MainScaffold(
                     if (selectedTab in setOf(AppTab.HOME, AppTab.CATEGORY, AppTab.RANK)) {
                         IconButton(
                             onClick = {
-                                if (selectedTab == AppTab.CATEGORY) categoryController.refresh()
-                                else controller.refreshCatalog()
+                                when (selectedTab) {
+                                    AppTab.HOME -> homeController.refresh()
+                                    AppTab.CATEGORY -> categoryController.refresh()
+                                    AppTab.RANK -> controller.refreshCatalog()
+                                    else -> Unit
+                                }
                             },
-                            enabled = if (selectedTab == AppTab.CATEGORY) {
-                                !categoryState.isLoading && !categoryState.isLoadingMore
-                            } else !state.isCatalogLoading,
+                            enabled = when (selectedTab) {
+                                AppTab.HOME -> !homeState.isBusy
+                                AppTab.CATEGORY -> !categoryState.isLoading && !categoryState.isLoadingMore
+                                AppTab.RANK -> !state.isCatalogLoading
+                                else -> true
+                            },
                         ) {
                             Icon(Icons.Rounded.Refresh, contentDescription = "刷新目录")
                         }
@@ -387,32 +472,21 @@ private fun MainScaffold(
         Column(Modifier.fillMaxSize().padding(padding)) {
             state.errorMessage?.let { ErrorBanner(it, controller::refreshCatalog) }
             when (selectedTab) {
+                AppTab.HOME -> HomeScreen(
+                    appState = state,
+                    homeState = homeState,
+                    controller = homeController,
+                    onSelectType = controller::selectType,
+                    onOpenWork = { onOpenDetail(it.id) },
+                    onOpenMore = onOpenHomeMore,
+                )
                 AppTab.CATEGORY -> CategoryScreen(
                     state = categoryState,
                     providerId = state.currentProviderId,
                     controller = categoryController,
                     onOpenWork = { onOpenDetail(it.id) },
                 )
-                AppTab.LIBRARY -> LibraryScreen(
-                    state = state,
-                    onOpenWork = { onOpenDetail(it.id) },
-                    onSetPinned = controller::setPinned,
-                    onSelectType = controller::selectType,
-                )
-                AppTab.PROFILE -> ProfileScreen(
-                    state = state,
-                    onSelectTheme = controller::setDarkThemeOverride,
-                    onSelectProvider = onSelectProvider,
-                    onOpenNetworkToolbox = onOpenNetworkToolbox,
-                    mirrorSettings = builtInProvider.mirrorSettings,
-                    animeSourceSettings = builtInProvider.animeSourceSettings,
-                    animeSourceOptions = builtInProvider.availableAnimeSources,
-                    onRefreshContent = {
-                        controller.refreshCatalog()
-                        categoryController.refresh()
-                    },
-                )
-                else -> if (state.isCatalogLoading && state.catalog.isEmpty()) {
+                AppTab.RANK -> if (state.isCatalogLoading && state.catalog.isEmpty()) {
                     LoadingState()
                 } else {
                     CollectionContent(
@@ -421,6 +495,19 @@ private fun MainScaffold(
                         onSelectType = controller::selectType,
                     )
                 }
+                AppTab.LIBRARY -> LibraryScreen(
+                    state = state,
+                    onOpenWork = { onOpenDetail(it.id) },
+                    onSetPinned = controller::setPinned,
+                    onSelectType = controller::selectType,
+                )
+                AppTab.PROFILE -> ProfileScreen(
+                    state = state,
+                    onOpenDataSources = onOpenDataSources,
+                    onOpenNetworkToolbox = onOpenNetworkToolbox,
+                    onOpenAppearance = onOpenAppearance,
+                    onOpenAbout = onOpenAbout,
+                )
             }
         }
     }
