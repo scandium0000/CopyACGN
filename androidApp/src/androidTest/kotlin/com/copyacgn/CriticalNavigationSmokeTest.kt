@@ -54,8 +54,8 @@ class CriticalNavigationSmokeTest {
         }
 
         scrollProfileToNetworkToolbox()
-        clickAppElement("open Network Toolbox button") {
-            textAsString() == OPEN_NETWORK_TOOLBOX_LABEL
+        clickAppElement("Network Toolbox action row") {
+            textAsString() == NETWORK_TOOLBOX_TITLE
         }
 
         findAppElement("Network Toolbox data-source card") {
@@ -86,7 +86,7 @@ class CriticalNavigationSmokeTest {
         predicate: AccessibilityNodeInfo.() -> Boolean,
     ): UiObject2 = try {
         onElement(ELEMENT_TIMEOUT_MS) { isInApp() && predicate() }
-    } catch (error: RuntimeException) {
+    } catch (error: Exception) {
         throw AssertionError(
             "Could not find $description in CopyACGN.\n${windowDiagnostics()}",
             error,
@@ -105,7 +105,7 @@ class CriticalNavigationSmokeTest {
         }
         try {
             clickable.click()
-        } catch (error: RuntimeException) {
+        } catch (error: Exception) {
             throw AssertionError(
                 "Could not click $description.\n${windowDiagnostics()}",
                 error,
@@ -122,12 +122,14 @@ class CriticalNavigationSmokeTest {
                 windowDiagnostics()
         }
         try {
+            // ProfileScreen renders this exact title in ProfileActionRow. The old
+            // test searched for "打开网络工具箱", which is not present in the UI.
             scrollContainers.single().scrollToElement(Direction.DOWN, ELEMENT_TIMEOUT_MS) {
-                isInApp() && textAsString() == OPEN_NETWORK_TOOLBOX_LABEL
+                isInApp() && textAsString() == NETWORK_TOOLBOX_TITLE
             }
-        } catch (error: RuntimeException) {
+        } catch (error: Exception) {
             throw AssertionError(
-                "Could not scroll Profile to the Network Toolbox action.\n" +
+                "Could not scroll Profile to the '$NETWORK_TOOLBOX_TITLE' action row.\n" +
                     windowDiagnostics(),
                 error,
             )
@@ -166,7 +168,7 @@ class CriticalNavigationSmokeTest {
         const val SEARCH_CONTENT_DESCRIPTION = "搜索"
         const val SEARCH_SCREEN_TITLE = "搜索作品"
         const val PROFILE_TAB_LABEL = "我的"
-        const val OPEN_NETWORK_TOOLBOX_LABEL = "打开网络工具箱"
+        const val NETWORK_TOOLBOX_TITLE = "网络工具箱"
         const val NETWORK_TOOLBOX_CARD_TITLE = "网络与数据源"
         const val BANGUMI_API_BASE_URL = "https://api.bgm.tv"
     }
