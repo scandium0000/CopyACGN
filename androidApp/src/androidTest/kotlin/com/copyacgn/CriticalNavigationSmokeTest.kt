@@ -127,7 +127,7 @@ class CriticalNavigationSmokeTest {
         try {
             // Scroll to the button itself; the "网络工具箱" card title is not
             // clickable and clicking its ancestors would not open the route.
-            scrollContainer.scrollToElement(Direction.DOWN, ELEMENT_TIMEOUT_MS) {
+            scrollContainer.scrollToElement(Direction.DOWN, PROFILE_SCROLL_TIMEOUT_MS) {
                 isInApp() && textAsString() == NETWORK_TOOLBOX_ACTION_LABEL
             }
         } catch (error: Exception) {
@@ -165,6 +165,9 @@ class CriticalNavigationSmokeTest {
         const val APP_PACKAGE = "com.copyacgn"
         const val APP_VISIBLE_TIMEOUT_MS = 15_000L
         const val ELEMENT_TIMEOUT_MS = 20_000L
+        // The expanded mirror/source settings precede this action on Profile.
+        // Software-rendered emulator scrolling needs more time than element lookup.
+        const val PROFILE_SCROLL_TIMEOUT_MS = 60_000L
         const val MAX_DIAGNOSTIC_CHARS = 30_000
 
         const val HOME_SCREEN_TITLE = "CopyACGN"
