@@ -84,8 +84,7 @@ fun ContentTypeFilter(
                 )
             }
         }
-        lazyRowItems(ContentType.entries.size) { index ->
-            val type = ContentType.entries[index]
+        lazyRowItems(ContentType.entries) { type ->
             FilterChip(
                 selected = selectedType == type,
                 onClick = { onSelect(type) },
@@ -185,8 +184,7 @@ fun ProviderFilterPanel(
                         )
                         Spacer(Modifier.height(5.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            lazyRowItems(group.options.size) { index ->
-                                val option = group.options[index]
+                            lazyRowItems(group.options) { option ->
                                 FilterChip(
                                     selected = option.value in selectedFilters[group.dimension].orEmpty(),
                                     onClick = { onToggle(group.dimension, option.value) },

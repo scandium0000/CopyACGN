@@ -179,8 +179,7 @@ private fun LazyGridScope.rankingContent(
                 contentPadding = PaddingValues(horizontal = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                lazyRowItems(CatalogSort.entries.size) { index ->
-                    val option = CatalogSort.entries[index]
+                lazyRowItems(CatalogSort.entries) { option ->
                     FilterChip(
                         selected = sort == option,
                         onClick = { onSortChange(option) },
@@ -190,13 +189,14 @@ private fun LazyGridScope.rankingContent(
             }
         }
     }
-    gridItems(works.size, key = { works[it].id.value }) { index ->
-        val work = works[index]
-        WorkCard(
-            work = work,
-            onClick = { onOpenWork(work) },
-            badge = "#${index + 1}",
-        )
+    works.forEachIndexed { index, work ->
+        item(key = work.id.value) {
+            WorkCard(
+                work = work,
+                onClick = { onOpenWork(work) },
+                badge = "#${index + 1}",
+            )
+        }
     }
 }
 
