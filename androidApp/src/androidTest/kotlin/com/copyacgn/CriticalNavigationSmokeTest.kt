@@ -4,6 +4,7 @@ import android.content.Intent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.Direction
+import androidx.test.uiautomator.ElementNotFoundException
 import androidx.test.uiautomator.UiAutomatorTestScope
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.scrollToElement
@@ -125,10 +126,21 @@ class CriticalNavigationSmokeTest {
             "Could not find the Profile title's scrollable ancestor.\n" + windowDiagnostics()
         }
         try {
-            // Scroll to the button itself; the "网络工具箱" card title is not
-            // clickable and clicking its ancestors would not open the route.
-            scrollContainer.scrollToElement(Direction.DOWN, PROFILE_SCROLL_TIMEOUT_MS) {
-                isInApp() && textAsString() == NETWORK_TOOLBOX_ACTION_LABEL
+            // A tall lazy item can produce a temporarily unchanged accessibility
+            // tree before Compose lays out the next item. Resume from the current
+            // position with the same target predicate instead of treating that
+            // first plateau as the end of Profile.
+            repeat(PROFILE_SCROLL_ATTEMPTS) { attempt ->
+                try {
+                    // Scroll to the button itself; the "网络工具箱" card title is not
+                    // clickable and clicking its ancestors would not open the route.
+                    scrollContainer.scrollToElement(Direction.DOWN, ELEMENT_TIMEOUT_MS) {
+                        isInApp() && textAsString() == NETWORK_TOOLBOX_ACTION_LABEL
+                    }
+                    return
+                } catch (error: ElementNotFoundException) {
+                    if (attempt == PROFILE_SCROLL_ATTEMPTS - 1) throw error
+                }
             }
         } catch (error: Exception) {
             throw AssertionError(
@@ -165,9 +177,7 @@ class CriticalNavigationSmokeTest {
         const val APP_PACKAGE = "com.copyacgn"
         const val APP_VISIBLE_TIMEOUT_MS = 15_000L
         const val ELEMENT_TIMEOUT_MS = 20_000L
-        // The expanded mirror/source settings precede this action on Profile.
-        // Software-rendered emulator scrolling needs more time than element lookup.
-        const val PROFILE_SCROLL_TIMEOUT_MS = 60_000L
+        const val PROFILE_SCROLL_ATTEMPTS = 3
         const val MAX_DIAGNOSTIC_CHARS = 30_000
 
         const val HOME_SCREEN_TITLE = "CopyACGN"
