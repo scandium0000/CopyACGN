@@ -54,11 +54,11 @@ class CriticalNavigationSmokeTest {
         }
 
         scrollProfileToNetworkToolbox()
-        clickAppElement("Network Toolbox action row") {
-            textAsString() == NETWORK_TOOLBOX_TITLE
+        clickAppElement("Network Toolbox action button") {
+            textAsString() == NETWORK_TOOLBOX_ACTION_LABEL
         }
 
-        findAppElement("Network Toolbox data-source card") {
+        findAppElement("Network Toolbox API endpoint card") {
             textAsString() == NETWORK_TOOLBOX_CARD_TITLE
         }
         // The in-memory profile loads asynchronously; its value identifies the
@@ -125,14 +125,14 @@ class CriticalNavigationSmokeTest {
             "Could not find the Profile title's scrollable ancestor.\n" + windowDiagnostics()
         }
         try {
-            // ProfileScreen renders this exact title in ProfileActionRow. The old
-            // test searched for "打开网络工具箱", which is not present in the UI.
+            // Scroll to the button itself; the "网络工具箱" card title is not
+            // clickable and clicking its ancestors would not open the route.
             scrollContainer.scrollToElement(Direction.DOWN, ELEMENT_TIMEOUT_MS) {
-                isInApp() && textAsString() == NETWORK_TOOLBOX_TITLE
+                isInApp() && textAsString() == NETWORK_TOOLBOX_ACTION_LABEL
             }
         } catch (error: Exception) {
             throw AssertionError(
-                "Could not scroll Profile to the '$NETWORK_TOOLBOX_TITLE' action row.\n" +
+                "Could not scroll Profile to the '$NETWORK_TOOLBOX_ACTION_LABEL' action button.\n" +
                     windowDiagnostics(),
                 error,
             )
@@ -172,8 +172,8 @@ class CriticalNavigationSmokeTest {
         const val SEARCH_SCREEN_TITLE = "搜索作品"
         const val PROFILE_TAB_LABEL = "我的"
         const val PROFILE_CONTENT_TITLE = "个人中心"
-        const val NETWORK_TOOLBOX_TITLE = "网络工具箱"
-        const val NETWORK_TOOLBOX_CARD_TITLE = "网络与数据源"
+        const val NETWORK_TOOLBOX_ACTION_LABEL = "打开网络工具箱"
+        const val NETWORK_TOOLBOX_CARD_TITLE = "API 端点"
         const val BANGUMI_API_BASE_URL = "https://api.bgm.tv"
     }
 }
