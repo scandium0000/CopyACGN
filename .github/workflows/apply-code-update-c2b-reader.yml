@@ -6,7 +6,7 @@ on:
       archive_path:
         description: Repository-relative path to the uploaded C2-B reader update ZIP
         required: true
-        default: copyacgn-c2b-reader.zip
+        default: copyacgn-c2b-reader-fix1.zip
         type: string
 
 permissions:
@@ -65,7 +65,7 @@ jobs:
           if repo not in archive.parents or not archive.is_file() or archive.suffix.lower() != ".zip":
               raise SystemExit(f"Update ZIP was not found inside the repository: {raw_path}")
 
-          expected_sha256 = "aa310a1ed78bc9d28f378bfd7870b7f9292376429d8c03c7a201d002cd06dd98"
+          expected_sha256 = "cf8f37f05c39a9391c32161d57355310081bb62e929af6366656e3f20919b4a1"
           actual_sha256 = hashlib.sha256(archive.read_bytes()).hexdigest()
           if not hmac.compare_digest(actual_sha256, expected_sha256):
               raise SystemExit(
@@ -246,14 +246,19 @@ jobs:
         shell: bash
         env:
           ARCHIVE_PATH: ${{ inputs.archive_path }}
+          PREVIOUS_ARCHIVE_PATH: copyacgn-c2b-reader.zip
         run: |
           set -euo pipefail
           mkdir -p ci-artifacts
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           rm -- "$GITHUB_WORKSPACE/$ARCHIVE_PATH"
+          if [ -f "$GITHUB_WORKSPACE/$PREVIOUS_ARCHIVE_PATH" ]; then
+            rm -- "$GITHUB_WORKSPACE/$PREVIOUS_ARCHIVE_PATH"
+          fi
           git add -A -- \
             "$ARCHIVE_PATH" \
+            "$PREVIOUS_ARCHIVE_PATH" \
             shared/src/commonMain/kotlin/com/copyacgn/domain/model/ReadingProgress.kt \
             shared/src/commonMain/kotlin/com/copyacgn/ui/state/AppController.kt \
             shared/src/commonMain/kotlin/com/copyacgn/ui/screens/DetailScreen.kt \
@@ -272,7 +277,8 @@ jobs:
             shared/src/commonTest/kotlin/com/copyacgn/ui/state/ReaderControllerTest.kt \
             docs/ROADMAP.md \
             docs/C2B_READER_DESIGN.md \
-            docs/C2B_ACCEPTANCE_CHECKLIST.md
+            docs/C2B_ACCEPTANCE_CHECKLIST.md \
+            docs/C2B_CI_FAILURE_DIAGNOSTICS.md
 
           set +e
           git diff --cached --check 2>&1 | tee ci-artifacts/git-staged-check.log
