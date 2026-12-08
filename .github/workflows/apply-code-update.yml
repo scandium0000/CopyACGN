@@ -152,6 +152,56 @@ jobs:
             :androidApp:assembleDebug \
             :desktopApp:assemble
 
+      - name: Install Android emulator system image and build-tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          LICENSE_INPUT="$(printf 'y\n%.0s' {1..30})"
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses <<< "$LICENSE_INPUT"
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install \
+            "system-images;android-37.0;google_apis;x86_64" \
+            "build-tools;37.0.0"
+
+      - name: Enable KVM for Android Emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run Android UI smoke tests on API 37 emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          CI_ARTIFACTS: ${{ github.workspace }}/ci-artifacts
+        with:
+          api-level: "37.0"
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          cores: 2
+          ram-size: 2048M
+          heap-size: 512M
+          emulator-boot-timeout: 600
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          script: |-
+            bash .github/scripts/run-android-smoke-tests.sh
+
+      - name: Upload Android emulator smoke-test results and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: CopyACGN-Android-emulator-UI-R1
+          path: |
+            androidApp/build/reports/androidTests/connected/**
+            androidApp/build/outputs/androidTest-results/connected/**
+            ci-artifacts/**
+          if-no-files-found: warn
+          retention-days: 14
+
       - name: Commit verified update
         shell: bash
         env:
