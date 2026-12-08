@@ -68,7 +68,7 @@ fun LibraryScreen(
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Column(Modifier.padding(horizontal = 4.dp)) {
-                    Text("我的书架", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    Text("我的收藏", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     Text(
                         "收藏的漫画、轻小说与动漫集中在这里。",
                         style = MaterialTheme.typography.bodySmall,
@@ -94,8 +94,8 @@ fun LibraryScreen(
         if (entries.isEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 EmptyState(
-                    title = if (state.library.isEmpty()) "书架还是空的" else "当前内容分支没有收藏",
-                    subtitle = "打开作品详情并选择“加入书架”，收藏就会显示在这里。收藏内容会保存在此设备上。",
+                    title = if (state.library.isEmpty()) "还没有收藏内容" else "当前分类暂无收藏",
+                    subtitle = "打开作品详情并选择“加入收藏”，作品就会显示在这里。收藏内容会保存在此设备上。",
                     modifier = Modifier.fillMaxWidth().height(300.dp),
                 )
             }

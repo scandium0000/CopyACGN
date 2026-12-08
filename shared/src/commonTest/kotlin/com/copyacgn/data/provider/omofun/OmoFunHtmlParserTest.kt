@@ -46,6 +46,13 @@ class OmoFunHtmlParserTest {
                   <a class="module-play-list-link" href="/vod/play/12345/1/2.html">第2集</a>
                 </div>
               </div>
+              <div class="module-play-list">
+                <div class="module-play-list-head"><span class="module-play-list-title">备用线路</span></div>
+                <div class="module-play-list-content">
+                  <a class="module-play-list-link" href="/vod/play/12345/2/1.html">第1集</a>
+                  <a class="module-play-list-link" href="/vod/play/12345/2/2.html">第2集</a>
+                </div>
+              </div>
             </body></html>
         """.trimIndent()
 
@@ -55,9 +62,10 @@ class OmoFunHtmlParserTest {
         assertEquals("原创简介", detail.description)
         assertEquals("2026", detail.summary.releaseDate)
         assertEquals(listOf("测试导演", "测试声优"), detail.summary.authors)
-        assertEquals(listOf("第1集", "第2集"), structure.episodes.map { it.title })
-        assertEquals(1, structure.seasons.size)
-        assertEquals("主线", structure.seasons.single().title)
+        assertEquals(listOf("第1集", "第2集", "第1集", "第2集"), structure.episodes.map { it.title })
+        assertEquals(2, structure.lines.size)
+        assertEquals(listOf("主线", "备用线路"), structure.lines.map { it.title })
+        assertEquals(listOf(structure.lines[0].id, structure.lines[0].id, structure.lines[1].id, structure.lines[1].id), structure.episodes.map { it.lineId })
     }
 
     @Test

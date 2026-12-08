@@ -1,6 +1,7 @@
 package com.copyacgn.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -8,6 +9,8 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -43,7 +46,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.copyacgn.domain.model.Chapter
 import com.copyacgn.domain.model.ContentStructure
+import com.copyacgn.domain.model.Episode
+import com.copyacgn.domain.model.EpisodeLine
 import com.copyacgn.domain.model.ProgressPayload
 import com.copyacgn.domain.model.WorkDetail
 import com.copyacgn.domain.model.WorkStatus
@@ -109,12 +115,27 @@ private fun DetailContent(
     var reverseOrder by rememberSaveable(work.id.value) { mutableStateOf(false) }
     var descriptionExpanded by rememberSaveable(work.id.value) { mutableStateOf(false) }
     val orderedChapters = detail.structure.chapters.let { if (reverseOrder) it.asReversed() else it }
-    val orderedEpisodes = (detail.structure as? ContentStructure.Anime)?.episodes
+    val animeStructure = detail.structure as? ContentStructure.Anime
+    val orderedLines = animeStructure?.lines
         ?.let { if (reverseOrder) it.asReversed() else it }
         .orEmpty()
+    val orderedEpisodes = animeStructure?.episodes
+        ?.let { if (reverseOrder) it.asReversed() else it }
+        .orEmpty()
+    val knownLineIds = orderedLines.mapTo(mutableSetOf()) { it.id }
+    val fallbackLines = orderedEpisodes.map { it.lineId }.distinct()
+        .filterNot { it in knownLineIds }
+        .mapIndexed { index, lineId ->
+            EpisodeLine(lineId, "线路 ${orderedLines.size + index + 1}")
+        }
+    val displayLines = orderedLines + fallbackLines
+    val episodesByLine = orderedEpisodes.groupBy { it.lineId }
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        // Account for 14 dp side insets and 8 dp gaps; keep cells close to 88 dp wide.
+        val gridColumns = ((maxWidth - 28.dp + 8.dp) / 96.dp).toInt().coerceIn(1, 6)
+        LazyColumn(
+        modifier = Modifier.fillMaxSize(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -194,7 +215,7 @@ private fun DetailContent(
                 Button(onClick = onToggleLibrary, modifier = Modifier.weight(1f)) {
                     Icon(if (inLibrary) Icons.Rounded.Check else Icons.Rounded.Add, contentDescription = null)
                     Spacer(Modifier.width(7.dp))
-                    Text(if (inLibrary) "已加入书架" else "加入书架")
+                    Text(if (inLibrary) "已收藏" else "加入收藏")
                 }
                 if (inLibrary) {
                     FilledTonalButton(onClick = onTogglePinned, modifier = Modifier.weight(1f)) {
@@ -292,19 +313,32 @@ private fun DetailContent(
             }
         }
 
-        if (detail.structure is ContentStructure.Anime) {
-            items(orderedEpisodes, key = { it.id.value }) { episode ->
-                StructureRow(
-                    title = "${episode.number?.let { "第 $it 集 · " } ?: ""}${episode.title}",
-                    subtitle = episode.durationMs?.let { "时长 ${it / 60_000} 分钟" } ?: "单集",
-                )
+        if (animeStructure != null) {
+            displayLines.forEach { line ->
+                val lineEpisodes = episodesByLine[line.id].orEmpty()
+                item(key = "episode-line:${line.id.value}") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(line.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.weight(1f))
+                        Text("${lineEpisodes.size} 集", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                items(
+                    count = (lineEpisodes.size + gridColumns - 1) / gridColumns,
+                    key = { rowIndex -> "episode-row:${line.id.value}:$rowIndex" },
+                ) { rowIndex ->
+                    EpisodeGridRow(lineEpisodes, rowIndex, gridColumns)
+                }
             }
         } else {
-            items(orderedChapters, key = { it.id.value }) { chapter ->
-                StructureRow(
-                    title = "${chapter.number?.let { "第 $it 话 · " } ?: ""}${chapter.title}",
-                    subtitle = chapter.volumeId?.value ?: work.type.displayName(),
-                )
+            items(
+                count = (orderedChapters.size + gridColumns - 1) / gridColumns,
+                key = { rowIndex -> "chapter-row:$rowIndex" },
+            ) { rowIndex ->
+                ChapterGridRow(orderedChapters, rowIndex, gridColumns)
             }
         }
 
@@ -318,6 +352,7 @@ private fun DetailContent(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
         }
     }
 }
@@ -351,22 +386,71 @@ private fun DetailSectionCard(title: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun StructureRow(title: String, subtitle: String) {
-    Card(
+private fun EpisodeGridRow(episodes: List<Episode>, rowIndex: Int, columns: Int) {
+    CompactGridRow(columns) { column ->
+        val episode = episodes.getOrNull(rowIndex * columns + column)
+        if (episode == null) {
+            Spacer(Modifier.weight(1f))
+        } else {
+            CompactStructureCell(
+                modifier = Modifier.weight(1f),
+                title = episode.title.ifBlank { "第 ${episode.number ?: rowIndex * columns + column + 1} 集" },
+                subtitle = episode.durationMs?.let { "${it / 60_000} 分钟" },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ChapterGridRow(chapters: List<Chapter>, rowIndex: Int, columns: Int) {
+    CompactGridRow(columns) { column ->
+        val chapter = chapters.getOrNull(rowIndex * columns + column)
+        if (chapter == null) {
+            Spacer(Modifier.weight(1f))
+        } else {
+            CompactStructureCell(
+                modifier = Modifier.weight(1f),
+                title = chapter.title.ifBlank { "第 ${chapter.number ?: rowIndex * columns + column + 1} 话" },
+                subtitle = chapter.number?.let { "第 $it 话" },
+            )
+        }
+    }
+}
+
+@Composable
+private fun CompactGridRow(columns: Int, content: @Composable RowScope.(Int) -> Unit) {
+    Row(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(13.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        repeat(columns) { index -> content(index) }
+    }
+}
+
+@Composable
+private fun CompactStructureCell(modifier: Modifier, title: String, subtitle: String?) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp).padding(horizontal = 9.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.Center,
         ) {
-            Column(Modifier.weight(1f)) {
-                Text(title, fontWeight = FontWeight.Medium)
+            Text(
+                title,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Medium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!subtitle.isNullOrBlank()) {
                 Text(
                     subtitle,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
                 )
             }
         }

@@ -45,7 +45,7 @@ fun AboutScreen(onBack: () -> Unit) {
                 Text("项目主页：https://github.com/scandium0000/CopyACGN", color = MaterialTheme.colorScheme.primary)
             }
             AboutCard("当前能力") {
-                Text("目录浏览、搜索、作品详情、章节／剧集结构、书架、阅读进度状态、数据源选择与网络诊断。")
+                Text("目录浏览、搜索、作品详情、章节／剧集结构、收藏、阅读进度状态、数据源选择与网络诊断。")
                 Text("不同 Provider 的目录与内容能力可能不同；界面只展示实际注册并实现的能力。")
             }
             AboutCard("来源与隐私") {

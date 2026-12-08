@@ -5,7 +5,7 @@ import com.copyacgn.domain.model.ContentStructure
 import com.copyacgn.domain.model.ContentType
 import com.copyacgn.domain.model.Episode
 import com.copyacgn.domain.model.EpisodeId
-import com.copyacgn.domain.model.Season
+import com.copyacgn.domain.model.EpisodeLine
 import com.copyacgn.domain.model.SeasonId
 import com.copyacgn.domain.model.WorkDetail
 import com.copyacgn.domain.model.WorkStatus
@@ -97,7 +97,7 @@ internal object OmoFunHtmlParser {
             // We only read anchor labels and container grouping. hrefs, scripts and player payloads are ignored.
             val listContainers = document.select(".module-play-list-content")
             if (listContainers.size > 64) invalid("OmoFun 分集分组数量超过当前安全上限。")
-            val seasons = mutableListOf<Season>()
+            val seasons = mutableListOf<EpisodeLine>()
             val episodes = mutableListOf<Episode>()
             listContainers.take(64).forEachIndexed { seasonIndex, container ->
                 val links = container.select("a.module-play-list-link")
@@ -106,8 +106,8 @@ internal object OmoFunHtmlParser {
                 if (labels.isNotEmpty()) {
                     val seasonId = SeasonId("$SOURCE_ID:$expectedWorkId:${seasonIndex + 1}")
                     val groupTitle = container.parent()?.selectFirst(".module-play-list-title, .module-play-list-name")
-                        ?.text()?.trim().orEmpty().ifBlank { "分组 ${seasonIndex + 1}" }
-                    seasons += Season(seasonId, groupTitle, seasonIndex + 1)
+                        ?.text()?.trim().orEmpty().ifBlank { "线路 ${seasonIndex + 1}" }
+                    seasons += EpisodeLine(seasonId, groupTitle, seasonIndex + 1)
                     labels.take(MAX_EPISODES - episodes.size).forEachIndexed { episodeIndex, label ->
                         episodes += Episode(
                             id = EpisodeId("$SOURCE_ID:$expectedWorkId:${seasonIndex + 1}:${episodeIndex + 1}"),

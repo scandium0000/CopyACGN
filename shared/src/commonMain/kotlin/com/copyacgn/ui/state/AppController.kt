@@ -14,7 +14,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-enum class AppTab(val label: String) { HOME("首页"), CATEGORY("分类"), RANK("排行"), LIBRARY("书架"), PROFILE("我的") }
+enum class AppTab(val label: String) { HOME("首页"), CATEGORY("分类"), RANK("排行"), LIBRARY("收藏"), PROFILE("我的") }
 
 sealed interface AppDestination {
     data object Main : AppDestination

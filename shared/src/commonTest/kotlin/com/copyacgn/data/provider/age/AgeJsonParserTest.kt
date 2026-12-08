@@ -43,8 +43,11 @@ class AgeJsonParserTest {
         )
 
         val structure = detail.structure as ContentStructure.Anime
-        assertEquals(2, structure.seasons.size)
+        assertEquals(2, structure.lines.size)
+        assertEquals(listOf("线路 1", "线路 2"), structure.lines.map { it.title })
+        assertEquals(listOf("bfzym3u8", "ffm3u8"), structure.lines.map { it.providerKey })
         assertEquals(listOf("第01集", "第02集", "第1集"), structure.episodes.map { it.title })
+        assertEquals(listOf(structure.lines[0].id, structure.lines[0].id, structure.lines[1].id), structure.episodes.map { it.lineId })
         assertFalse(structure.episodes.any { it.id.value.contains("secret") || it.title.contains("https://") })
         assertEquals("简介", detail.description)
     }

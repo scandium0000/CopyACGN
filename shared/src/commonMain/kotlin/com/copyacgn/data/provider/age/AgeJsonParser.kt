@@ -5,7 +5,7 @@ import com.copyacgn.domain.model.ContentStructure
 import com.copyacgn.domain.model.ContentType
 import com.copyacgn.domain.model.Episode
 import com.copyacgn.domain.model.EpisodeId
-import com.copyacgn.domain.model.Season
+import com.copyacgn.domain.model.EpisodeLine
 import com.copyacgn.domain.model.SeasonId
 import com.copyacgn.domain.model.WorkDetail
 import com.copyacgn.domain.model.WorkStatus
@@ -72,21 +72,29 @@ internal object AgeJsonParser {
         // The second element of each upstream pair is deliberately never read: it is a player token/address.
         val playlistObject = video.obj("playlists") ?: JsonObject(emptyMap())
         if (playlistObject.size > 64) invalid("AGE 分集分组数量超过当前安全上限。")
-        val seasons = mutableListOf<Season>()
+        val seasons = mutableListOf<EpisodeLine>()
         val episodes = mutableListOf<Episode>()
-        playlistObject.entries.take(64).forEachIndexed { seasonIndex, (_, rawEntries) ->
+        playlistObject.entries.take(64).forEachIndexed { seasonIndex, (rawLineKey, rawEntries) ->
             val entries = rawEntries as? JsonArray ?: return@forEachIndexed
             val seasonId = SeasonId("age:$expectedWorkId:${seasonIndex + 1}")
+            val providerKey = rawLineKey.trim().takeIf(String::isNotBlank)
+            // AGE commonly uses opaque playlist keys such as `bfzym3u8`.
+            // Keep those keys for traceability, but do not expose them as UI labels.
+            val readableLineName = providerKey?.takeIf { key ->
+                key.any { it.code > 127 } || key.contains("线路") || key.contains("路线")
+            }
+            val lineTitle = readableLineName ?: "线路 ${seasonIndex + 1}"
             val labels = entries.mapNotNull { entry ->
                 val pair = entry as? JsonArray ?: return@mapNotNull null
                 pair.firstOrNull()?.asString()?.trim()?.takeIf(String::isNotBlank)
             }
             if (labels.size > MAX_EPISODES - episodes.size) invalid("AGE 分集数量超过当前安全上限。")
             if (labels.isNotEmpty()) {
-                seasons += Season(
+                seasons += EpisodeLine(
                     id = seasonId,
-                    title = "分组 ${seasonIndex + 1}",
+                    title = lineTitle,
                     number = seasonIndex + 1,
+                    providerKey = providerKey,
                 )
                 labels.take(MAX_EPISODES - episodes.size).forEachIndexed { episodeIndex, label ->
                     episodes += Episode(

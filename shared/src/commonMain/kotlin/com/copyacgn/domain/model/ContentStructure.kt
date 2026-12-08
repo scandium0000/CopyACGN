@@ -55,16 +55,27 @@ data class Season(
     val id: SeasonId,
     val title: String,
     val number: Int? = null,
+    /** Original provider playlist/group key, retained for diagnostics and stable mapping. */
+    val providerKey: String? = null,
 )
+
+/** Semantic name for a season-like record that represents an independent playback line. */
+typealias EpisodeLine = Season
+/** The identifier is shared with the legacy Season API. */
+typealias EpisodeLineId = SeasonId
 
 @Serializable
 data class Episode(
     val id: EpisodeId,
+    /** Legacy constructor/property name retained for source compatibility. */
     val seasonId: SeasonId,
     val title: String,
     val number: Int? = null,
     val durationMs: Long? = null,
-)
+) {
+    /** Explicit domain-language alias: every episode belongs to one playback line. */
+    val lineId: EpisodeLineId get() = seasonId
+}
 
 @Serializable
 sealed interface ContentStructure {
@@ -85,7 +96,10 @@ sealed interface ContentStructure {
 
     @Serializable
     data class Anime(
+        /** Retained as `seasons` for serialized-data and source compatibility. */
         val seasons: List<Season>,
         val episodes: List<Episode>,
-    ) : ContentStructure
+    ) : ContentStructure {
+        val lines: List<EpisodeLine> get() = seasons
+    }
 }

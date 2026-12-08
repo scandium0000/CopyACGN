@@ -71,7 +71,7 @@ fun ProfileScreen(
                     ) {
                         ProfileStat(
                             value = state.library.size.toString(),
-                            label = "书架收藏",
+                            label = "收藏作品",
                             modifier = Modifier.weight(1f),
                         )
                         ProfileStat(
@@ -86,7 +86,7 @@ fun ProfileScreen(
                         color = MaterialTheme.colorScheme.primary,
                     )
                     Text(
-                        "统计仅反映当前应用状态；本版本的书架与进度尚未接入跨设备同步。",
+                        "统计仅反映当前应用状态；收藏与进度目前保存在此设备上，尚未接入跨设备同步。",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

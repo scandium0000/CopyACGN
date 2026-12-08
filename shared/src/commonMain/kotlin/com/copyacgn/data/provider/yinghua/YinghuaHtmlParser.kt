@@ -5,7 +5,7 @@ import com.copyacgn.domain.model.ContentStructure
 import com.copyacgn.domain.model.ContentType
 import com.copyacgn.domain.model.Episode
 import com.copyacgn.domain.model.EpisodeId
-import com.copyacgn.domain.model.Season
+import com.copyacgn.domain.model.EpisodeLine
 import com.copyacgn.domain.model.SeasonId
 import com.copyacgn.domain.model.WorkDetail
 import com.copyacgn.domain.model.WorkStatus
@@ -127,7 +127,7 @@ internal object YinghuaHtmlParser {
         if (episodeLinks.isNotEmpty() && parsed.isEmpty()) invalid("$sourceName 分集链接结构与当前樱花模板不兼容。")
         if (parsed.size > MAX_EPISODES) invalid("$sourceName 分集数量超过当前安全上限。")
         val seasons = parsed.map { it.first }.distinct().map { line ->
-            Season(
+            EpisodeLine(
                 id = SeasonId("$sourceId:$expectedWorkId:$line"),
                 title = "播放线路 $line",
                 number = line,
