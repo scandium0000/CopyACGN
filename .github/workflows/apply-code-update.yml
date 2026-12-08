@@ -1,0 +1,198 @@
+name: Apply CopyACGN Code Update
+
+on:
+  workflow_dispatch:
+    inputs:
+      archive_path:
+        description: Repository-relative path to the uploaded update ZIP
+        required: true
+        default: copyacgn-ui-r1-update.zip
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: copyacgn-apply-update-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  apply-and-verify:
+    name: Apply patch, run tests, and commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+
+    steps:
+      - name: Check out CopyACGN
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Verify source baseline ancestry
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE_COMMIT="ea83110e29bc1435576a3e32d4bfb2bbb388b52c"
+          git cat-file -e "${BASE_COMMIT}^{commit}"
+          git merge-base --is-ancestor "$BASE_COMMIT" HEAD
+
+      - name: Validate and extract update archive
+        shell: bash
+        env:
+          ARCHIVE_PATH: ${{ inputs.archive_path }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path, PurePosixPath
+          from zipfile import ZipFile
+          import hashlib
+          import hmac
+          import os
+          import shutil
+          import stat
+
+          repo = Path(os.environ["GITHUB_WORKSPACE"]).resolve()
+          raw_path = os.environ.get("ARCHIVE_PATH", "").strip()
+          if not raw_path:
+              raise SystemExit("archive_path must not be empty")
+
+          relative = PurePosixPath(raw_path)
+          if relative.is_absolute() or ".." in relative.parts or "\\" in raw_path:
+              raise SystemExit("archive_path must be a safe repository-relative path")
+
+          archive = (repo / Path(*relative.parts)).resolve()
+          if repo not in archive.parents or not archive.is_file() or archive.suffix.lower() != ".zip":
+              raise SystemExit(f"Update ZIP was not found inside the repository: {raw_path}")
+
+          expected_sha256 = "727ecd82f24192f053693b81d323743a2abc533a2331e3da96ad33e23bf8ba4a"
+          actual_sha256 = hashlib.sha256(archive.read_bytes()).hexdigest()
+          if not hmac.compare_digest(actual_sha256, expected_sha256):
+              raise SystemExit(
+                  f"Update ZIP SHA-256 mismatch: expected {expected_sha256}, got {actual_sha256}"
+              )
+
+          destination = Path(os.environ["RUNNER_TEMP"]) / "copyacgn-ui-update"
+          shutil.rmtree(destination, ignore_errors=True)
+          destination.mkdir(parents=True, exist_ok=True)
+
+          expected = {"apply_update.py", "README.txt"}
+          total_uncompressed = 0
+          with ZipFile(archive) as zf:
+              corrupt = zf.testzip()
+              if corrupt:
+                  raise SystemExit(f"ZIP integrity check failed: {corrupt}")
+
+              names = set()
+              for info in zf.infolist():
+                  name = info.filename
+                  member = PurePosixPath(name)
+                  if member.is_absolute() or ".." in member.parts or len(member.parts) != 1:
+                      raise SystemExit(f"Unexpected archive entry: {name}")
+                  mode = (info.external_attr >> 16) & 0xFFFF
+                  if stat.S_ISLNK(mode) or info.is_dir():
+                      raise SystemExit(f"Directories and symbolic links are not allowed: {name}")
+                  if name not in expected:
+                      raise SystemExit(f"Unexpected file in update archive: {name}")
+                  if name in names:
+                      raise SystemExit(f"Duplicate archive entry: {name}")
+                  names.add(name)
+                  total_uncompressed += info.file_size
+                  if total_uncompressed > 2 * 1024 * 1024:
+                      raise SystemExit("Update archive exceeds the 2 MiB uncompressed limit")
+                  with zf.open(info) as source, (destination / name).open("wb") as target:
+                      shutil.copyfileobj(source, target)
+
+          if names != expected:
+              raise SystemExit(f"Update archive is incomplete. Expected {sorted(expected)}, got {sorted(names)}")
+          print(f"Validated update archive: {archive.name}")
+          print(f"SHA-256: {actual_sha256}")
+          print(f"Extracted patch tools to: {destination}")
+          PY
+
+      - name: Apply source update
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 "$RUNNER_TEMP/copyacgn-ui-update/apply_update.py" --root "$GITHUB_WORKSPACE"
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Install Android SDK Platform 37.2
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$SDK_ROOT" ]; then
+            echo "ANDROID_HOME and ANDROID_SDK_ROOT are not set."
+            exit 1
+          fi
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            echo "sdkmanager not found at: $SDKMANAGER"
+            exit 1
+          fi
+          LICENSE_INPUT="$(printf 'y\n%.0s' {1..30})"
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses <<< "$LICENSE_INPUT"
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platforms;android-37.2"
+
+      - name: Verify source formatting and build targets
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --check
+          ./gradlew --no-daemon \
+            :shared:allTests \
+            :androidApp:assembleDebug \
+            :desktopApp:assemble
+
+      - name: Commit verified update
+        shell: bash
+        env:
+          ARCHIVE_PATH: ${{ inputs.archive_path }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          # Remove the uploaded patch ZIP after successful verification.
+          rm -- "$GITHUB_WORKSPACE/$ARCHIVE_PATH"
+          git add -A -- "$ARCHIVE_PATH"
+          git add \
+            shared/src/commonMain/kotlin/com/copyacgn/domain/model/ContentStructure.kt \
+            shared/src/commonMain/kotlin/com/copyacgn/data/provider/age/AgeJsonParser.kt \
+            shared/src/commonMain/kotlin/com/copyacgn/data/provider/omofun/OmoFunHtmlParser.kt \
+            shared/src/commonMain/kotlin/com/copyacgn/data/provider/yinghua/YinghuaHtmlParser.kt \
+            shared/src/commonMain/kotlin/com/copyacgn/ui/state/AppController.kt \
+            shared/src/commonMain/kotlin/com/copyacgn/ui/screens/DetailScreen.kt \
+            shared/src/commonMain/kotlin/com/copyacgn/ui/screens/LibraryScreen.kt \
+            shared/src/commonMain/kotlin/com/copyacgn/ui/screens/ProfileScreen.kt \
+            shared/src/commonMain/kotlin/com/copyacgn/ui/screens/AboutScreen.kt \
+            shared/src/commonTest/kotlin/com/copyacgn/data/provider/age/AgeJsonParserTest.kt \
+            shared/src/commonTest/kotlin/com/copyacgn/data/provider/omofun/OmoFunHtmlParserTest.kt \
+            shared/src/commonTest/kotlin/com/copyacgn/data/provider/yinghua/YinghuaHtmlParserTest.kt \
+            docs/UI_COLLECTION_AND_EPISODE_LINES.md
+
+          git diff --cached --check
+          if git diff --cached --quiet; then
+            echo "No source changes were produced."
+            exit 1
+          fi
+
+          git commit -m "feat(ui): collections and grouped adaptive episode lines"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
+
+      - name: Upload Android Debug APK
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: CopyACGN-Android-debug-UI-R1
+          path: androidApp/build/outputs/apk/debug/*.apk
+          if-no-files-found: warn
+          retention-days: 14
