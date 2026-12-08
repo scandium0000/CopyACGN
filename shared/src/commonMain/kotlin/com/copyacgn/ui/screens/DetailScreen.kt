@@ -22,12 +22,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -54,6 +53,7 @@ import com.copyacgn.domain.model.ContentType
 import com.copyacgn.domain.model.Episode
 import com.copyacgn.domain.model.EpisodeLine
 import com.copyacgn.domain.model.ProgressPayload
+import com.copyacgn.domain.model.ReadingProgress
 import com.copyacgn.domain.model.WorkDetail
 import com.copyacgn.domain.model.WorkStatus
 import com.copyacgn.ui.components.ErrorBanner
@@ -68,7 +68,6 @@ fun DetailScreen(
     state: AppUiState,
     onBack: () -> Unit,
     onToggleLibrary: () -> Unit,
-    onTogglePinned: () -> Unit,
     onRetry: () -> Unit,
     onOpenReading: (ContentType, String) -> Unit,
 ) {
@@ -98,7 +97,6 @@ fun DetailScreen(
                 detail = detail,
                 state = state,
                 onToggleLibrary = onToggleLibrary,
-                onTogglePinned = onTogglePinned,
                 onOpenReading = onOpenReading,
                 modifier = Modifier.padding(padding),
             )
@@ -111,13 +109,12 @@ private fun DetailContent(
     detail: WorkDetail,
     state: AppUiState,
     onToggleLibrary: () -> Unit,
-    onTogglePinned: () -> Unit,
     onOpenReading: (ContentType, String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val work = detail.summary
     val inLibrary = work.id in state.libraryIds
-    val pinned = state.library.firstOrNull { it.contentId == work.id }?.pinned == true
+    val readingTarget = resolveDetailReadingTarget(detail, state.progress[work.id])
     var reverseOrder by rememberSaveable(work.id.value) { mutableStateOf(false) }
     var descriptionExpanded by rememberSaveable(work.id.value) { mutableStateOf(false) }
     val orderedChapters = detail.structure.chapters.let { if (reverseOrder) it.asReversed() else it }
@@ -217,18 +214,28 @@ private fun DetailContent(
         }
 
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(onClick = onToggleLibrary, modifier = Modifier.weight(1f)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedButton(onClick = onToggleLibrary, modifier = Modifier.weight(0.9f)) {
                     Icon(if (inLibrary) Icons.Rounded.Check else Icons.Rounded.Add, contentDescription = null)
                     Spacer(Modifier.width(7.dp))
-                    Text(if (inLibrary) "已收藏" else "加入收藏")
+                    Text(if (inLibrary) "已加入书架" else "加入书架", maxLines = 1)
                 }
-                if (inLibrary) {
-                    FilledTonalButton(onClick = onTogglePinned, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Rounded.Star, contentDescription = null)
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (pinned) "已置顶" else "置顶")
-                    }
+                Button(
+                    onClick = { readingTarget?.let { onOpenReading(it.type, it.sectionId) } },
+                    modifier = Modifier.weight(1.1f),
+                    enabled = readingTarget != null,
+                ) {
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        readingTarget?.label ?: "暂无可读内容",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }
@@ -282,25 +289,6 @@ private fun DetailContent(
                 if (detail.description.length > 180) {
                     OutlinedButton(onClick = { descriptionExpanded = !descriptionExpanded }) {
                         Text(if (descriptionExpanded) "收起简介" else "展开全部")
-                    }
-                }
-            }
-        }
-
-        state.progress[work.id]?.let { progress ->
-            item {
-                DetailSectionCard(title = "最近进度") {
-                    Text(progress.payload.displayText(), style = MaterialTheme.typography.bodyMedium)
-                    val resumeTarget = when (val payload = progress.payload) {
-                        is ProgressPayload.Manga -> ContentType.MANGA to payload.chapterId.value
-                        is ProgressPayload.Novel -> ContentType.LIGHT_NOVEL to
-                            (payload.volumeId?.value ?: payload.chapterId.value.removePrefix("volume-"))
-                        is ProgressPayload.Anime -> null
-                    }
-                    if (resumeTarget != null) {
-                        TextButton(onClick = { onOpenReading(resumeTarget.first, resumeTarget.second) }) {
-                            Text("继续阅读")
-                        }
                     }
                 }
             }
@@ -500,8 +488,53 @@ private fun WorkStatus.displayName(): String = when (this) {
     WorkStatus.UNKNOWN -> "状态未知"
 }
 
-private fun ProgressPayload.displayText(): String = when (this) {
-    is ProgressPayload.Novel -> "${chapterId.value} · $contentAnchor"
-    is ProgressPayload.Manga -> "${chapterId.value} · 第 ${pageIndex + 1} 页"
-    is ProgressPayload.Anime -> "${episodeId.value} · ${positionMs / 1000} 秒"
+private data class DetailReadingTarget(
+    val type: ContentType,
+    val sectionId: String,
+    val label: String,
+)
+
+/** Resolve a human-readable resume/start action without exposing provider IDs or text anchors. */
+private fun resolveDetailReadingTarget(
+    detail: WorkDetail,
+    progress: ReadingProgress?,
+): DetailReadingTarget? = when (val structure = detail.structure) {
+    is ContentStructure.Manga -> {
+        val saved = progress?.payload as? ProgressPayload.Manga
+        val sectionId = saved?.chapterId?.value ?: structure.chapters.firstOrNull()?.id?.value
+        if (sectionId == null) {
+            null
+        } else {
+            val chapter = if (saved != null) {
+                structure.chapters.firstOrNull { it.id.value == sectionId }
+            } else {
+                structure.chapters.firstOrNull()
+            }
+            val action = if (saved != null) "继续阅读" else "开始阅读"
+            val title = chapter?.title?.takeIf { it.isNotBlank() }
+                ?: if (saved != null) "上次进度" else "第一话"
+            DetailReadingTarget(ContentType.MANGA, sectionId, "$action · $title")
+        }
+    }
+    is ContentStructure.LightNovel -> {
+        val saved = progress?.payload as? ProgressPayload.Novel
+        val savedVolumeId = saved?.volumeId?.value
+            ?: saved?.chapterId?.value?.removePrefix("volume-")
+        val targetVolume = if (savedVolumeId != null) {
+            structure.volumes.firstOrNull { it.id.value == savedVolumeId }
+        } else {
+            structure.volumes.firstOrNull()
+        }
+        val firstChapterVolumeId = structure.chapters.firstOrNull { it.volumeId != null }?.volumeId?.value
+        val sectionId = savedVolumeId ?: targetVolume?.id?.value ?: firstChapterVolumeId
+        if (sectionId == null) {
+            null
+        } else {
+            val action = if (saved != null) "继续阅读" else "开始阅读"
+            val title = targetVolume?.title?.takeIf { it.isNotBlank() }
+                ?: if (saved != null) "上次进度" else "第一卷"
+            DetailReadingTarget(ContentType.LIGHT_NOVEL, sectionId, "$action · $title")
+        }
+    }
+    is ContentStructure.Anime -> null
 }

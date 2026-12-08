@@ -289,10 +289,6 @@ fun App() {
                         state = state,
                         onBack = { navController.popBackStack() },
                         onToggleLibrary = controller::toggleCurrentLibraryEntry,
-                        onTogglePinned = {
-                            val pinned = state.library.firstOrNull { it.contentId == contentId }?.pinned == true
-                            controller.setPinned(contentId, !pinned)
-                        },
                         onRetry = { controller.openWork(contentId) },
                         onOpenReading = { type, sectionId ->
                             val work = state.detail?.summary

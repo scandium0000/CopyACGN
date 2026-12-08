@@ -55,10 +55,12 @@ internal class MangaZoomState {
         offset = clamp(Offset.Zero, scale)
     }
 
-    fun toggleDoubleTap() {
-        if (scale > 1.1f) reset() else {
-            scale = 2.4f
-            offset = Offset.Zero
+    fun toggleDoubleTap(focus: Offset = Offset(viewport.width / 2f, viewport.height / 2f)) {
+        if (scale > 1.1f) {
+            reset()
+        } else {
+            // Zoom around the tapped point so the content under the finger stays anchored.
+            zoomBy(2.4f / scale, focus)
         }
     }
 

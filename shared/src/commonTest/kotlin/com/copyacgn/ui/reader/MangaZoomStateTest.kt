@@ -48,6 +48,31 @@ class MangaZoomStateTest {
     }
 
     @Test
+    fun zoomAndPanCanBeAppliedWithoutDoubleCountingCentroidMovement() {
+        val state = MangaZoomState()
+        state.updateViewport(IntSize(1_000, 1_000))
+        state.updateImageSize(Size(1_000f, 1_000f))
+
+        state.zoomBy(2f, Offset(250f, 250f))
+        assertEquals(Offset(250f, 250f), state.offset)
+
+        state.panBy(Offset(20f, -15f))
+        assertEquals(Offset(270f, 235f), state.offset)
+    }
+
+    @Test
+    fun doubleTapZoomKeepsTheTappedPointAnchored() {
+        val state = MangaZoomState()
+        state.updateViewport(IntSize(800, 1_200))
+        state.updateImageSize(Size(800f, 1_200f))
+
+        state.toggleDoubleTap(Offset(100f, 300f))
+
+        assertEquals(2.4f, state.scale)
+        assertEquals(Offset(420f, 420f), state.offset)
+    }
+
+    @Test
     fun zoomAtAFocusPointKeepsThePanWithinBounds() {
         val state = MangaZoomState()
         state.updateViewport(IntSize(800, 1_200))

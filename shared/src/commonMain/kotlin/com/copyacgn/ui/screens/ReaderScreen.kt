@@ -1,6 +1,8 @@
 package com.copyacgn.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -26,6 +28,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -40,6 +43,7 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -601,7 +605,9 @@ private fun ZoomableMangaImage(
                             val previous = previousCentroid
                             val pan = if (previous == null) Offset.Zero else centroid - previous
                             val zoom = if (pressed.size >= 2 && previousSpan > 0f) span / previousSpan else 1f
-                            zoomState.zoomBy(zoom, centroid)
+                            // Scale around the previous centroid, then apply the centroid movement
+                            // once. Using the current centroid and adding pan double-counts motion.
+                            zoomState.zoomBy(zoom, previous ?: centroid)
                             zoomState.panBy(pan)
                             pressed.forEach { it.consume() }
                         }
@@ -616,9 +622,9 @@ private fun ZoomableMangaImage(
             }
             .pointerInput(page.id, zoomState) {
                 detectTapGestures(
-                    onDoubleTap = {
+                    onDoubleTap = { tapOffset ->
                         val startingScale = zoomState.scale
-                        zoomState.toggleDoubleTap()
+                        zoomState.toggleDoubleTap(tapOffset)
                         onScaleChanged(zoomState.scale > 1.01f)
                         if (kotlin.math.abs(zoomState.scale - startingScale) > 0.01f) {
                             onZoomCommitted(zoomState.scale)
@@ -1180,8 +1186,14 @@ private fun ReaderPreferencesSheet(
     onDismiss: () -> Unit,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
+        // Bound the sheet content to the available height and let the content scroll.
+        // This keeps every setting reachable on compact phones instead of clipping the bottom.
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 560.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text("阅读排版", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -1223,19 +1235,41 @@ private fun ReaderPreferencesSheet(
                 onValueChange = { value -> onUpdate { it.copy(novelParagraphSpacingDp = value) } },
                 valueRange = 0f..24f,
             )
-            Text("主题", style = MaterialTheme.typography.labelLarge)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("阅读背景", style = MaterialTheme.typography.labelLarge)
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 ReaderPalette.entries.forEach { palette ->
-                    FilterChip(
-                        selected = preferences.palette == palette,
+                    Surface(
                         onClick = { onUpdate { it.copy(palette = palette) } },
-                        label = { Text(palette.label()) },
-                    )
+                        modifier = Modifier.size(48.dp),
+                        shape = CircleShape,
+                        color = paletteBackground(palette),
+                        contentColor = paletteText(palette),
+                        border = if (preferences.palette == palette) {
+                            BorderStroke(3.dp, MaterialTheme.colorScheme.primary)
+                        } else {
+                            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        },
+                    ) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("Aa", style = MaterialTheme.typography.titleSmall)
+                        }
+                    }
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
                 Text("使用衬线字体")
-                Switch(checked = preferences.useSerifFont, onCheckedChange = { enabled -> onUpdate { it.copy(useSerifFont = enabled) } })
+                Switch(
+                    checked = preferences.useSerifFont,
+                    onCheckedChange = { enabled -> onUpdate { it.copy(useSerifFont = enabled) } },
+                )
             }
             Spacer(Modifier.height(18.dp))
         }
