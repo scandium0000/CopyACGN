@@ -41,7 +41,7 @@ Validation boundary:
 
 **C2-A status: Implemented in shared data/domain layers.** Reading content is separate from catalog and playback contracts. CopyManga manga chapters expose ordered HTTPS page records, previous/next chapter references and long-strip metadata. Public light-novel volumes expose lock state, declared text encoding, section headings, paragraphs, illustrations and deterministic character-position anchors. External text resources are HTTPS-only, host-validated, redirect-restricted, charset-decoded and size-bounded. Both content paths reuse the existing provider network, mirror settings and local progress model.
 
-**C2-B status: Planned.** Shared manga/novel reader screens, progress autosave/restore wiring and UI-level route integration remain to be implemented and device-tested.
+**C2-B status: Implemented in shared UI/domain layers; awaiting CI and physical-device acceptance.** Manga long-strip and LTR/RTL page modes support bounded pinch/double-tap zoom and stable page progress. Light-novel scroll and LTR/RTL page modes use actual Compose text measurements, stable block anchors and character offsets for reflow-safe progress restore. Reader settings are persisted separately from reading progress, and chapter/volume detail cells open route-scoped reader sessions.
 
 ## C3/C4 — Planned reading extensions
 

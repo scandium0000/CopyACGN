@@ -58,6 +58,7 @@ class SettingsUserDataRepositoryTest {
                 pageId = "page-8",
                 pageIndex = 7,
                 scrollOffset = 120,
+                scrollOffsetFraction = 0.35f,
             ),
         )
 

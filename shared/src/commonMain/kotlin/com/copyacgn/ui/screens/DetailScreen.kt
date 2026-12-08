@@ -1,5 +1,6 @@
 package com.copyacgn.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -35,6 +36,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -48,6 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.copyacgn.domain.model.Chapter
 import com.copyacgn.domain.model.ContentStructure
+import com.copyacgn.domain.model.ContentType
 import com.copyacgn.domain.model.Episode
 import com.copyacgn.domain.model.EpisodeLine
 import com.copyacgn.domain.model.ProgressPayload
@@ -67,6 +70,7 @@ fun DetailScreen(
     onToggleLibrary: () -> Unit,
     onTogglePinned: () -> Unit,
     onRetry: () -> Unit,
+    onOpenReading: (ContentType, String) -> Unit,
 ) {
     val detail = state.detail
     Scaffold(
@@ -95,6 +99,7 @@ fun DetailScreen(
                 state = state,
                 onToggleLibrary = onToggleLibrary,
                 onTogglePinned = onTogglePinned,
+                onOpenReading = onOpenReading,
                 modifier = Modifier.padding(padding),
             )
         }
@@ -107,6 +112,7 @@ private fun DetailContent(
     state: AppUiState,
     onToggleLibrary: () -> Unit,
     onTogglePinned: () -> Unit,
+    onOpenReading: (ContentType, String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val work = detail.summary
@@ -285,6 +291,17 @@ private fun DetailContent(
             item {
                 DetailSectionCard(title = "最近进度") {
                     Text(progress.payload.displayText(), style = MaterialTheme.typography.bodyMedium)
+                    val resumeTarget = when (val payload = progress.payload) {
+                        is ProgressPayload.Manga -> ContentType.MANGA to payload.chapterId.value
+                        is ProgressPayload.Novel -> ContentType.LIGHT_NOVEL to
+                            (payload.volumeId?.value ?: payload.chapterId.value.removePrefix("volume-"))
+                        is ProgressPayload.Anime -> null
+                    }
+                    if (resumeTarget != null) {
+                        TextButton(onClick = { onOpenReading(resumeTarget.first, resumeTarget.second) }) {
+                            Text("继续阅读")
+                        }
+                    }
                 }
             }
         }
@@ -338,7 +355,15 @@ private fun DetailContent(
                 count = (orderedChapters.size + gridColumns - 1) / gridColumns,
                 key = { rowIndex -> "chapter-row:$rowIndex" },
             ) { rowIndex ->
-                ChapterGridRow(orderedChapters, rowIndex, gridColumns)
+                    ChapterGridRow(orderedChapters, rowIndex, gridColumns) { chapter ->
+                        when (detail.structure) {
+                            is ContentStructure.Manga -> onOpenReading(ContentType.MANGA, chapter.id.value)
+                            is ContentStructure.LightNovel -> chapter.volumeId?.let {
+                                onOpenReading(ContentType.LIGHT_NOVEL, it.value)
+                            }
+                            is ContentStructure.Anime -> Unit
+                        }
+                    }
             }
         }
 
@@ -347,7 +372,7 @@ private fun DetailContent(
                 text = if (detail.structure is ContentStructure.Anime) {
                     "当前展示动漫目录与剧集结构。播放源需要独立 Provider、内容权利审查和播放能力验证。"
                 } else {
-                    "当前展示 Provider 目录。正文和漫画页面将在阅读器阶段接入。"
+                    "漫画和轻小说章节已接入阅读器；阅读位置会自动保存并支持继续阅读。"
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -402,7 +427,12 @@ private fun EpisodeGridRow(episodes: List<Episode>, rowIndex: Int, columns: Int)
 }
 
 @Composable
-private fun ChapterGridRow(chapters: List<Chapter>, rowIndex: Int, columns: Int) {
+private fun ChapterGridRow(
+    chapters: List<Chapter>,
+    rowIndex: Int,
+    columns: Int,
+    onOpenSection: (Chapter) -> Unit,
+) {
     CompactGridRow(columns) { column ->
         val chapter = chapters.getOrNull(rowIndex * columns + column)
         if (chapter == null) {
@@ -412,6 +442,7 @@ private fun ChapterGridRow(chapters: List<Chapter>, rowIndex: Int, columns: Int)
                 modifier = Modifier.weight(1f),
                 title = chapter.title.ifBlank { "第 ${chapter.number ?: rowIndex * columns + column + 1} 话" },
                 subtitle = chapter.number?.let { "第 $it 话" },
+                onClick = { onOpenSection(chapter) },
             )
         }
     }
@@ -428,9 +459,14 @@ private fun CompactGridRow(columns: Int, content: @Composable RowScope.(Int) -> 
 }
 
 @Composable
-private fun CompactStructureCell(modifier: Modifier, title: String, subtitle: String?) {
+private fun CompactStructureCell(
+    modifier: Modifier,
+    title: String,
+    subtitle: String?,
+    onClick: (() -> Unit)? = null,
+) {
     Surface(
-        modifier = modifier,
+        modifier = modifier.then(if (onClick == null) Modifier else Modifier.clickable(onClick = onClick)),
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {

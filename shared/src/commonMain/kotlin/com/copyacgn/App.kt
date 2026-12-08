@@ -44,6 +44,7 @@ import com.copyacgn.data.provider.bangumi.BangumiProvider
 import com.copyacgn.data.repository.InMemoryProviderNetworkSettingsRepository
 import com.copyacgn.data.repository.SettingsLibraryRepository
 import com.copyacgn.data.repository.SettingsProgressRepository
+import com.copyacgn.data.repository.SettingsReaderPreferencesRepository
 import com.copyacgn.domain.model.ContentId
 import com.copyacgn.domain.model.ContentType
 import com.copyacgn.domain.model.ProviderId
@@ -61,6 +62,7 @@ import com.copyacgn.ui.screens.LibraryScreen
 import com.copyacgn.ui.screens.NetworkToolboxScreen
 import com.copyacgn.ui.screens.ProfileScreen
 import com.copyacgn.ui.screens.SearchScreen
+import com.copyacgn.ui.screens.ReaderScreen
 import com.copyacgn.ui.state.AppController
 import com.copyacgn.ui.state.AppDestination
 import com.copyacgn.ui.state.AppTab
@@ -87,6 +89,12 @@ import kotlin.time.ExperimentalTime
 @Serializable data object ProfileRoute
 @Serializable data object SearchRoute
 @Serializable data class DetailRoute(val contentId: String)
+@Serializable data class ReaderRoute(
+    val contentId: String,
+    val contentType: String,
+    val sectionId: String,
+    val title: String,
+)
 @Serializable data object NetworkToolboxRoute
 @Serializable data class HomeMoreRoute(val contentType: String)
 @Serializable data object DataSourceManagementRoute
@@ -102,6 +110,7 @@ fun App() {
     val localSettings = remember { Settings() }
     val libraryRepository = remember(localSettings) { SettingsLibraryRepository(localSettings) }
     val progressRepository = remember(localSettings) { SettingsProgressRepository(localSettings) }
+    val readerPreferencesRepository = remember(localSettings) { SettingsReaderPreferencesRepository(localSettings) }
 
     val networkSettingsRepository = remember {
         InMemoryProviderNetworkSettingsRepository(listOf(BangumiProvider.defaultProfile()))
@@ -285,7 +294,42 @@ fun App() {
                             controller.setPinned(contentId, !pinned)
                         },
                         onRetry = { controller.openWork(contentId) },
+                        onOpenReading = { type, sectionId ->
+                            val work = state.detail?.summary
+                            if (work != null) {
+                                navController.navigate(
+                                    ReaderRoute(
+                                        contentId = work.id.value,
+                                        contentType = type.name,
+                                        sectionId = sectionId,
+                                        title = work.title,
+                                    ),
+                                )
+                            }
+                        },
                     )
+                }
+                composable<ReaderRoute> { entry ->
+                    val route = entry.toRoute<ReaderRoute>()
+                    val type = runCatching { ContentType.valueOf(route.contentType) }.getOrNull()
+                    if (type == null || type == ContentType.ANIME) {
+                        Text("当前阅读路由无效或内容类型暂不支持。")
+                    } else {
+                        val contentId = ContentId(route.contentId)
+                        val readerController = remember(contentId, state.currentProviderId, readerPreferencesRepository) {
+                            controller.newReaderController(scope, contentId, readerPreferencesRepository)
+                        }
+                        DisposableEffect(readerController) {
+                            onDispose { readerController.close() }
+                        }
+                        ReaderScreen(
+                            controller = readerController,
+                            contentType = type,
+                            sectionId = route.sectionId,
+                            workTitle = route.title,
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
                 }
                 composable<NetworkToolboxRoute> {
                     NetworkToolboxScreen(

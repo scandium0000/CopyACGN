@@ -89,6 +89,20 @@ class AppController(
     val state: StateFlow<AppUiState> = _state.asStateFlow()
     val readingContentRepository: ReadingContentRepository = ProviderReadingContentRepository(providerRegistry)
 
+    /** Creates a reader session bound to the provider that opened the current detail route. */
+    fun newReaderController(
+        readerScope: CoroutineScope,
+        contentId: ContentId,
+        preferencesRepository: ReaderPreferencesRepository,
+    ): ReaderController = ReaderController(
+        parentScope = readerScope,
+        providerId = _state.value.currentProviderId,
+        contentId = contentId,
+        contentRepository = readingContentRepository,
+        progressRepository = progressRepository,
+        preferencesRepository = preferencesRepository,
+    )
+
     private var catalogJob: Job? = null
     private var searchJob: Job? = null
     private var detailJob: Job? = null

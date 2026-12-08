@@ -36,13 +36,16 @@ sealed interface ProgressPayload {
         val pageId: String,
         val pageIndex: Int,
         val scrollOffset: Int = 0,
+        /** Normalized fraction of the saved long-strip page already scrolled past. */
+        val scrollOffsetFraction: Float = 0f,
         val zoom: Float = 1f,
     ) : ProgressPayload {
         init {
             require(pageId.isNotBlank()) { "Page ID must not be blank." }
             require(pageIndex >= 0) { "Page index must not be negative." }
             require(scrollOffset >= 0) { "Scroll offset must not be negative." }
-            require(zoom > 0f) { "Zoom must be positive." }
+            require(scrollOffsetFraction in 0f..1f) { "Scroll offset fraction must be between zero and one." }
+            require(zoom.isFinite() && zoom > 0f) { "Zoom must be finite and positive." }
         }
     }
 
