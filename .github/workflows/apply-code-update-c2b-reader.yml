@@ -6,7 +6,7 @@ on:
       archive_path:
         description: Repository-relative path to the uploaded C2-B reader update ZIP
         required: true
-        default: copyacgn-c2b-reader-fix2.zip
+        default: copyacgn-c2b-reader-fix3.zip
         type: string
 
 permissions:
@@ -65,7 +65,7 @@ jobs:
           if repo not in archive.parents or not archive.is_file() or archive.suffix.lower() != ".zip":
               raise SystemExit(f"Update ZIP was not found inside the repository: {raw_path}")
 
-          expected_sha256 = "61a1e2ab9d557949a7d89fa2a7f086509add273bb3e604842ea4fc17623feb10"
+          expected_sha256 = "7f969b7eb16306ca1a519e377e89c01a3e4cb0997e225fb8a5e3ca489e660b32"
           actual_sha256 = hashlib.sha256(archive.read_bytes()).hexdigest()
           if not hmac.compare_digest(actual_sha256, expected_sha256):
               raise SystemExit(
@@ -248,6 +248,7 @@ jobs:
           ARCHIVE_PATH: ${{ inputs.archive_path }}
           PREVIOUS_ARCHIVE_PATH: copyacgn-c2b-reader.zip
           PREVIOUS_FIX1_ARCHIVE_PATH: copyacgn-c2b-reader-fix1.zip
+          PREVIOUS_FIX2_ARCHIVE_PATH: copyacgn-c2b-reader-fix2.zip
         run: |
           set -euo pipefail
           mkdir -p ci-artifacts
@@ -260,8 +261,11 @@ jobs:
           if [ -f "$GITHUB_WORKSPACE/$PREVIOUS_FIX1_ARCHIVE_PATH" ]; then
             rm -- "$GITHUB_WORKSPACE/$PREVIOUS_FIX1_ARCHIVE_PATH"
           fi
+          if [ -f "$GITHUB_WORKSPACE/$PREVIOUS_FIX2_ARCHIVE_PATH" ]; then
+            rm -- "$GITHUB_WORKSPACE/$PREVIOUS_FIX2_ARCHIVE_PATH"
+          fi
           ARCHIVE_STAGE_PATHS=()
-          for candidate in "$ARCHIVE_PATH" "$PREVIOUS_ARCHIVE_PATH" "$PREVIOUS_FIX1_ARCHIVE_PATH"; do
+          for candidate in "$ARCHIVE_PATH" "$PREVIOUS_ARCHIVE_PATH" "$PREVIOUS_FIX1_ARCHIVE_PATH" "$PREVIOUS_FIX2_ARCHIVE_PATH"; do
             if git ls-files --error-unmatch -- "$candidate" >/dev/null 2>&1 || [ -e "$candidate" ]; then
               ARCHIVE_STAGE_PATHS+=("$candidate")
             fi
