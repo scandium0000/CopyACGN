@@ -87,6 +87,7 @@ class AppController(
         ),
     )
     val state: StateFlow<AppUiState> = _state.asStateFlow()
+    val readingContentRepository: ReadingContentRepository = ProviderReadingContentRepository(providerRegistry)
 
     private var catalogJob: Job? = null
     private var searchJob: Job? = null

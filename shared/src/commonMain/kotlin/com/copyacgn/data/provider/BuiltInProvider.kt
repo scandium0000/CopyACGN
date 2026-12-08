@@ -9,13 +9,19 @@ import com.copyacgn.data.provider.copymanga.CopyMangaMirrorSettingsStore
 import com.copyacgn.data.provider.copymanga.CopyMangaProvider
 import com.copyacgn.data.provider.omofun.OmoFunProvider
 import com.copyacgn.data.provider.yinghua.YinghuaProvider
+import com.copyacgn.domain.model.ChapterId
 import com.copyacgn.domain.model.ContentId
+import com.copyacgn.domain.model.MangaChapterContent
+import com.copyacgn.domain.model.NovelVolumeContent
+import com.copyacgn.domain.model.VolumeId
 import com.copyacgn.domain.model.ContentStructure
 import com.copyacgn.domain.model.ContentType
 import com.copyacgn.domain.model.ProviderId
 import com.copyacgn.domain.model.WorkDetail
 import com.copyacgn.domain.model.WorkSummary
 import com.copyacgn.domain.provider.CatalogProvider
+import com.copyacgn.domain.provider.MangaContentProvider
+import com.copyacgn.domain.provider.NovelContentProvider
 import com.copyacgn.domain.provider.FilterOptionsProvider
 import com.copyacgn.domain.provider.ProviderFilterOptions
 import com.copyacgn.domain.provider.ContentStructureProvider
@@ -49,7 +55,7 @@ class BuiltInProvider(
     private val animeProvider: BuiltInAnimeProvider = YinghuaProvider(),
     private val bangumiProvider: BangumiProvider? = null,
     private val additionalAnimeProviders: Map<String, BuiltInAnimeProvider> = defaultAnimeProviders(),
-) : CatalogProvider, SearchProvider, WorkDetailProvider, ContentStructureProvider, FilterOptionsProvider {
+) : CatalogProvider, SearchProvider, WorkDetailProvider, ContentStructureProvider, FilterOptionsProvider, MangaContentProvider, NovelContentProvider {
     /** Shared by the manga and light-novel branches; MAPI and API selections remain independent. */
     val mirrorSettings = CopyMangaMirrorSettingsStore()
 
@@ -94,6 +100,8 @@ class BuiltInProvider(
             ProviderCapability.SEARCH,
             ProviderCapability.WORK_DETAIL,
             ProviderCapability.CONTENT_STRUCTURE,
+            ProviderCapability.MANGA_PAGES,
+            ProviderCapability.NOVEL_CONTENT,
             ProviderCapability.FILTER_OPTIONS,
         ),
         supportedTypes = ContentType.entries.toSet(),
@@ -127,6 +135,26 @@ class BuiltInProvider(
     override suspend fun contentStructure(contentId: ContentId): ContentStructure = when {
         contentId.value.startsWith("copymanga:") -> copyProvider.contentStructure(contentId)
         else -> animeProviderForContentId(contentId).contentStructure(contentId)
+    }
+
+    override suspend fun mangaChapterContent(
+        contentId: ContentId,
+        chapterId: ChapterId,
+    ): MangaChapterContent? {
+        if (!contentId.value.startsWith("copymanga:manga:")) {
+            throw ProviderException(ProviderException.Reason.UNSUPPORTED_CAPABILITY, "该作品不支持漫画页面内容。")
+        }
+        return copyProvider.mangaChapterContent(contentId, chapterId)
+    }
+
+    override suspend fun novelVolumeContent(
+        contentId: ContentId,
+        volumeId: VolumeId,
+    ): NovelVolumeContent? {
+        if (!contentId.value.startsWith("copymanga:novel:")) {
+            throw ProviderException(ProviderException.Reason.UNSUPPORTED_CAPABILITY, "该作品不支持轻小说正文内容。")
+        }
+        return copyProvider.novelVolumeContent(contentId, volumeId)
     }
 
     fun close() {

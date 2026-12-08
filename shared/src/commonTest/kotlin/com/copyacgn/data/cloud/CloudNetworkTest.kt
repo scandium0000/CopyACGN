@@ -163,5 +163,43 @@ class CloudNetworkTest {
         assertEquals("ok", body)
         assertEquals(listOf("first.test", "second.test"), requestedHosts)
     }
+
+    @Test
+    fun externalTextRejectsNonHttpsPrivateAndNonStandardPortUrlsBeforeRequest() = runTest {
+        var requestCount = 0
+        val engine = MockEngine { requestCount++; respond("should not be requested") }
+        val network = CloudNetwork(HttpClient(engine), NodeHealthTracker({ 0L })) { 0L }
+
+        listOf(
+            "http://cdn.example.org/volume.txt",
+            "https://127.0.0.1/volume.txt",
+            "https://localhost/volume.txt",
+            "https://reader.local/volume.txt",
+            "https://cdn.example.org:8443/volume.txt",
+        ).forEach { url ->
+            val error = assertFailsWith<ProviderException> { network.getExternalText(url) }
+            assertEquals(ProviderException.Reason.INVALID_DATA, error.reason)
+        }
+        assertEquals(0, requestCount)
+    }
+
+    @Test
+    fun externalTextUsesRequestedCharsetAndRejectsOversizedBodies() = runTest {
+        val engine = MockEngine { request ->
+            if (request.url.encodedPath.endsWith("latin.txt")) {
+                respond(byteArrayOf(0x63, 0x61, 0x66, 0xE9.toByte()))
+            } else {
+                respond("12345")
+            }
+        }
+        val network = CloudNetwork(HttpClient(engine), NodeHealthTracker({ 0L })) { 0L }
+
+        assertEquals("café", network.getExternalText("https://cdn.example.org/latin.txt", "ISO-8859-1"))
+        val error = assertFailsWith<ProviderException> {
+            network.getExternalText("https://cdn.example.org/large.txt", maxBytes = 4)
+        }
+        assertEquals(ProviderException.Reason.INVALID_DATA, error.reason)
+    }
+
     private val jsonHeaders = headersOf(HttpHeaders.ContentType, "application/json")
 }

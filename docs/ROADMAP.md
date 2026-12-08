@@ -37,10 +37,15 @@ Validation boundary:
 - On 2026-12-06, one reviewed manga mirror and the configured novel API returned successful metadata lists with verified TLS and public protocol headers; other nodes were not thereby certified.
 - Browser use may be constrained by CORS and forbidden browser-controlled headers.
 
-## C2/C3/C4 — Planned cloud reading sequence
+## C2 — Cloud reading data path
 
-- C2: manga pages, novel content and shared readers with stable progress anchors.
-- C3: display-only text conversion with mapping and anchor-invariance tests.
+**C2-A status: Implemented in shared data/domain layers.** Reading content is separate from catalog and playback contracts. CopyManga manga chapters expose ordered HTTPS page records, previous/next chapter references and long-strip metadata. Public light-novel volumes expose lock state, declared text encoding, section headings, paragraphs, illustrations and deterministic character-position anchors. External text resources are HTTPS-only, host-validated, redirect-restricted, charset-decoded and size-bounded. Both content paths reuse the existing provider network, mirror settings and local progress model.
+
+**C2-B status: Planned.** Shared manga/novel reader screens, progress autosave/restore wiring and UI-level route integration remain to be implemented and device-tested.
+
+## C3/C4 — Planned reading extensions
+
+- C3: display-only text conversion with source-to-display mapping and anchor-invariance tests.
 - C4: persistent, streaming, verifiable downloads and offline-first reading.
 
 ## A4 — Manga and light-novel features

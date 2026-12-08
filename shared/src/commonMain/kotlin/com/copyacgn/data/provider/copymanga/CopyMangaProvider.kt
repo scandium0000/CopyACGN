@@ -21,7 +21,7 @@ import kotlin.time.ExperimentalTime
 class CopyMangaProvider(
     private val client: HttpClient = createDefaultClient(),
     private val clock: () -> Long = { Clock.System.now().toEpochMilliseconds() },
-) : BuiltInBranchProvider, WorkDetailProvider, ContentStructureProvider, FilterOptionsProvider {
+) : BuiltInBranchProvider, WorkDetailProvider, ContentStructureProvider, FilterOptionsProvider, MangaContentProvider, NovelContentProvider {
     override val descriptor = ProviderDescriptor(
         id = PROVIDER_ID,
         displayName = "云端漫画与轻小说（实验）",
@@ -29,17 +29,29 @@ class CopyMangaProvider(
             ProviderCapability.CATALOG, ProviderCapability.SEARCH,
             ProviderCapability.WORK_DETAIL, ProviderCapability.CONTENT_STRUCTURE,
             ProviderCapability.FILTER_OPTIONS,
+            ProviderCapability.MANGA_PAGES, ProviderCapability.NOVEL_CONTENT,
         ),
         supportedTypes = setOf(ContentType.MANGA, ContentType.LIGHT_NOVEL),
     )
     private val health = NodeHealthTracker(clock)
     private val network = CloudNetwork(client, health, clock)
     private var mirrorSelection: () -> CopyMangaMirrorSelection = { CopyMangaMirrorSelection() }
+    private val readingContentProvider = CopyMangaReadingContentProvider(network) { mirrorSelection() }
 
     /** Bound by BuiltInProvider so the Profile screen controls real network requests. */
     internal fun bindMirrorSelection(selection: () -> CopyMangaMirrorSelection) {
         mirrorSelection = selection
     }
+
+    override suspend fun mangaChapterContent(
+        contentId: ContentId,
+        chapterId: ChapterId,
+    ) = readingContentProvider.mangaChapterContent(contentId, chapterId)
+
+    override suspend fun novelVolumeContent(
+        contentId: ContentId,
+        volumeId: VolumeId,
+    ) = readingContentProvider.novelVolumeContent(contentId, volumeId)
 
     private val detailCacheMutex = Mutex()
     private val detailCache = mutableMapOf<ContentId, CacheEntry>()

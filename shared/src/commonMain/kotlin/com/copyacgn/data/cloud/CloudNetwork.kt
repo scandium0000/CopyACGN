@@ -14,6 +14,8 @@ import io.ktor.http.isSuccess
 import io.ktor.utils.io.cancel
 import io.ktor.utils.io.readBuffer
 import io.ktor.utils.io.core.readText
+import io.ktor.utils.io.charsets.Charsets as KtorCharsets
+import io.ktor.utils.io.charsets.forName
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -158,6 +160,81 @@ class CloudNetwork(
         parser: (String) -> T,
     ): T = getText(channel, path, parameters, "text/html,application/xhtml+xml", MAX_HTML_BYTES, parser)
 
+    /** Fetches a public, metadata-declared HTTPS text resource with strict host and size bounds. */
+    suspend fun getExternalText(
+        rawUrl: String,
+        charsetName: String = "UTF-8",
+        maxBytes: Long = MAX_READER_BYTES,
+    ): String {
+        if (rawUrl.length > 4_096) {
+            throw ProviderException(
+                ProviderException.Reason.INVALID_DATA,
+                "正文地址长度超过当前上限。",
+                allowEndpointFailover = false,
+            )
+        }
+        if (maxBytes !in 1L..MAX_READER_BYTES) {
+            throw ProviderException(
+                ProviderException.Reason.INVALID_DATA,
+                "正文下载大小上限无效。",
+                allowEndpointFailover = false,
+            )
+        }
+        val target = try {
+            Url(rawUrl.trim())
+        } catch (failure: Throwable) {
+            throw ProviderException(
+                ProviderException.Reason.INVALID_DATA,
+                "正文地址不是有效 URL。",
+                failure,
+                allowEndpointFailover = false,
+            )
+        }
+        val host = target.host.lowercase().trimEnd('.')
+        val looksLikeIpAddress = host.contains(':') || host.matches(Regex("[0-9.]+"))
+        val hasCredentials = !target.user.isNullOrEmpty() || !target.password.isNullOrEmpty()
+        if (target.protocol.name != "https" || target.host.isBlank() || target.port != 443 ||
+            hasCredentials || target.fragment.isNotEmpty() || looksLikeIpAddress || !host.contains('.') ||
+            host == "localhost" || host.endsWith(".localhost") || host.endsWith(".local") ||
+            host.endsWith(".internal") || host.endsWith(".lan") || host.endsWith(".home")
+        ) {
+            throw ProviderException(
+                ProviderException.Reason.INVALID_DATA,
+                "正文地址必须是公开主机上的 HTTPS 地址。",
+                allowEndpointFailover = false,
+            )
+        }
+
+        val response = try {
+            client.get(target.toString()) { header(HttpHeaders.Accept, "text/plain,*/*") }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Throwable) {
+            throw ProviderException(
+                ProviderException.Reason.UNAVAILABLE,
+                "轻小说正文资源暂不可用。",
+                failure,
+            )
+        }
+        if (!response.status.isSuccess()) {
+            response.bodyAsChannel().cancel()
+            throw statusException(response.status)
+        }
+
+        val finalUrl = response.call.request.url
+        if (finalUrl.protocol.name != "https" ||
+            !finalUrl.host.equals(target.host, ignoreCase = true) || finalUrl.port != target.port
+        ) {
+            response.bodyAsChannel().cancel()
+            throw ProviderException(
+                ProviderException.Reason.INVALID_DATA,
+                "正文资源尝试跳转到未验证的站点，已拒绝。",
+                allowEndpointFailover = false,
+            )
+        }
+        return readBodyLimited(response, maxBytes, charsetName)
+    }
+
     private suspend fun <T> getText(
         channel: CloudChannel,
         path: String,
@@ -231,7 +308,11 @@ class CloudNetwork(
         )
     }
 
-    private suspend fun readBodyLimited(response: HttpResponse, maxBytes: Long): String {
+    private suspend fun readBodyLimited(
+        response: HttpResponse,
+        maxBytes: Long,
+        charsetName: String = "UTF-8",
+    ): String {
         val channel = response.bodyAsChannel()
         try {
             val declaredLength = response.headers[HttpHeaders.ContentLength]?.toLongOrNull()
@@ -253,7 +334,17 @@ class CloudNetwork(
                     allowEndpointFailover = false,
                 )
             }
-            return buffer.readText()
+            val charset = try {
+                KtorCharsets.forName(charsetName)
+            } catch (failure: Throwable) {
+                throw ProviderException(
+                    ProviderException.Reason.INVALID_DATA,
+                    "轻小说文本使用了当前平台不支持的字符编码：$charsetName。",
+                    failure,
+                    allowEndpointFailover = false,
+                )
+            }
+            return buffer.readText(charset)
         } finally {
             // Cancel any unread remainder on success, overflow, parse failure, or cancellation.
             channel.cancel()
@@ -280,6 +371,7 @@ class CloudNetwork(
     companion object {
         private const val MAX_METADATA_BYTES = 4_000_000L
         private const val MAX_HTML_BYTES = 1_500_000L
+        private const val MAX_READER_BYTES = 20_000_000L
         private val FAILOVER_REASONS = setOf(
             ProviderException.Reason.UNAVAILABLE,
             ProviderException.Reason.INVALID_DATA,
