@@ -6,7 +6,7 @@ on:
       archive_path:
         description: Repository-relative path to the uploaded C2 reading-data update ZIP
         required: true
-        default: copyacgn-c2-reading-data.zip
+        default: copyacgn-c2-reading-data-fix1.zip
         type: string
 
 permissions:
@@ -64,7 +64,7 @@ jobs:
           if repo not in archive.parents or not archive.is_file() or archive.suffix.lower() != ".zip":
               raise SystemExit(f"Update ZIP was not found inside the repository: {raw_path}")
 
-          expected_sha256 = "c4a73d59d395cc590d989791db209b018b5c3168b7f2046af1bc895b4d6cc9b5"
+          expected_sha256 = "6cf23a88d848c59b1b7b9cdc41385e2292e3f002b8fc9d4e65298021f3b8cd46"
           actual_sha256 = hashlib.sha256(archive.read_bytes()).hexdigest()
           if not hmac.compare_digest(actual_sha256, expected_sha256):
               raise SystemExit(
@@ -176,11 +176,53 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          git diff --check
-          ./gradlew --no-daemon \
+          mkdir -p ci-artifacts
+          set +e
+          git diff --check 2>&1 | tee ci-artifacts/git-diff-check.log
+          DIFF_STATUS=${PIPESTATUS[0]}
+          set -e
+          if [ "$DIFF_STATUS" -ne 0 ]; then
+            echo "::error title=Patch whitespace check failed::git diff --check exited with status $DIFF_STATUS. See ci-artifacts/git-diff-check.log."
+            exit "$DIFF_STATUS"
+          fi
+
+          GRADLE_LOG="ci-artifacts/gradle-verification.log"
+          set +e
+          ./gradlew --no-daemon --stacktrace --warning-mode all \
             :shared:allTests \
             :androidApp:assembleDebug \
-            :desktopApp:assemble
+            :desktopApp:assemble 2>&1 | tee "$GRADLE_LOG"
+          GRADLE_STATUS=${PIPESTATUS[0]}
+          set -e
+
+          if [ "$GRADLE_STATUS" -ne 0 ]; then
+            echo "::error title=Gradle verification failed::Gradle exited with status $GRADLE_STATUS. See the C2 diagnostic artifact and the compiler-error excerpt below."
+            python3 - "$GRADLE_LOG" <<'PY_DIAGNOSTICS'
+          import os
+          import re
+          import sys
+          from pathlib import Path
+
+          log_path = Path(sys.argv[1])
+          lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+          pattern = re.compile(
+              r"e: file://|error:|FAILURE:|What went wrong:|Execution failed for task|"
+              r"Unresolved reference|Type mismatch|Overload resolution ambiguity|Could not resolve|FAILED",
+              re.IGNORECASE,
+          )
+          hits = [(index + 1, line) for index, line in enumerate(lines) if pattern.search(line)]
+          excerpt = hits[:60]
+          if not excerpt:
+              excerpt = [(0, "No compiler/task signature matched; inspect the full Gradle log.")]
+          summary = ["### Gradle verification failed", "", f"Full log: `{log_path}`", "", "```text"]
+          summary.extend(f"{number}: {line}" for number, line in excerpt)
+          summary.append("```")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as handle:
+              handle.write("\n".join(summary) + "\n")
+          print("\n".join(summary))
+          PY_DIAGNOSTICS
+            exit "$GRADLE_STATUS"
+          fi
 
       - name: Enable KVM for Android Emulator
         shell: bash
@@ -208,15 +250,46 @@ jobs:
           script: |-
             bash .github/scripts/run-android-smoke-tests.sh
 
-      - name: Upload Android emulator smoke-test reports and diagnostics
+      - name: Collect Gradle, test and emulator diagnostics
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p ci-artifacts/gradle-reports
+          for report in \
+            build/reports/problems \
+            shared/build/reports \
+            shared/build/test-results \
+            androidApp/build/reports/androidTests/connected \
+            androidApp/build/outputs/androidTest-results/connected; do
+            if [ -e "$report" ]; then
+              cp -a --parents "$report" ci-artifacts/gradle-reports/
+            fi
+          done
+          {
+            echo "commit=$(git rev-parse HEAD)"
+            echo "runner_os=${RUNNER_OS:-unknown}"
+            echo "java_version:"
+            java -version 2>&1 || true
+            echo "gradle_version:"
+            ./gradlew --version 2>&1 || true
+            echo "working_tree:"
+            git status --short
+          } > ci-artifacts/environment-and-working-tree.txt
+          echo "Collected available Gradle/test/emulator diagnostics under ci-artifacts/."
+
+      - name: Upload C2 build, emulator and failure diagnostics
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: CopyACGN-Android-emulator-C2-reading-data
+          name: CopyACGN-C2-build-and-emulator-diagnostics
           path: |
+            ci-artifacts/**
+            build/reports/problems/**
+            shared/build/reports/**
+            shared/build/test-results/**
             androidApp/build/reports/androidTests/connected/**
             androidApp/build/outputs/androidTest-results/connected/**
-            ci-artifacts/**
           if-no-files-found: warn
           retention-days: 14
 
@@ -233,6 +306,7 @@ jobs:
         shell: bash
         env:
           ARCHIVE_PATH: ${{ inputs.archive_path }}
+          STALE_ARCHIVE_PATH: copyacgn-c2-reading-data.zip
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
@@ -240,8 +314,12 @@ jobs:
 
           # Remove the uploaded, hash-pinned patch archive after successful verification.
           rm -- "$GITHUB_WORKSPACE/$ARCHIVE_PATH"
+          if [ -f "$GITHUB_WORKSPACE/$STALE_ARCHIVE_PATH" ]; then
+            rm -- "$GITHUB_WORKSPACE/$STALE_ARCHIVE_PATH"
+          fi
           git add -A -- \
             "$ARCHIVE_PATH" \
+            "$STALE_ARCHIVE_PATH" \
             shared/src/commonMain/kotlin/com/copyacgn/data/cloud/CloudNetwork.kt \
             shared/src/commonMain/kotlin/com/copyacgn/data/provider/BuiltInProvider.kt \
             shared/src/commonMain/kotlin/com/copyacgn/data/provider/copymanga/CopyMangaJsonParser.kt \
@@ -258,7 +336,8 @@ jobs:
             shared/src/commonTest/kotlin/com/copyacgn/data/provider/copymanga/CopyMangaReadingContentProviderTest.kt \
             shared/src/commonTest/kotlin/com/copyacgn/data/repository/ProviderReadingContentRepositoryTest.kt \
             docs/ROADMAP.md \
-            docs/C2_READING_DATA_PIPELINE.md
+            docs/C2_READING_DATA_PIPELINE.md \
+            docs/C2_FAILURE_DIAGNOSTICS.md
 
           git diff --cached --check
           if git diff --cached --quiet; then
