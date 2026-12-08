@@ -6,7 +6,7 @@ on:
       archive_path:
         description: Repository-relative path to the uploaded C2 reading-data update ZIP
         required: true
-        default: copyacgn-c2-reading-data-fix1.zip
+        default: copyacgn-c2-reading-data-fix2.zip
         type: string
 
 permissions:
@@ -64,7 +64,7 @@ jobs:
           if repo not in archive.parents or not archive.is_file() or archive.suffix.lower() != ".zip":
               raise SystemExit(f"Update ZIP was not found inside the repository: {raw_path}")
 
-          expected_sha256 = "6cf23a88d848c59b1b7b9cdc41385e2292e3f002b8fc9d4e65298021f3b8cd46"
+          expected_sha256 = "b6d27b9891517060887127f6e01994629b221fac9d169b860bceba2aaee80f8f"
           actual_sha256 = hashlib.sha256(archive.read_bytes()).hexdigest()
           if not hmac.compare_digest(actual_sha256, expected_sha256):
               raise SystemExit(
@@ -307,6 +307,7 @@ jobs:
         env:
           ARCHIVE_PATH: ${{ inputs.archive_path }}
           STALE_ARCHIVE_PATH: copyacgn-c2-reading-data.zip
+          PREVIOUS_ARCHIVE_PATH: copyacgn-c2-reading-data-fix1.zip
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
@@ -314,12 +315,15 @@ jobs:
 
           # Remove the uploaded, hash-pinned patch archive after successful verification.
           rm -- "$GITHUB_WORKSPACE/$ARCHIVE_PATH"
-          if [ -f "$GITHUB_WORKSPACE/$STALE_ARCHIVE_PATH" ]; then
-            rm -- "$GITHUB_WORKSPACE/$STALE_ARCHIVE_PATH"
-          fi
+          for stale_path in "$STALE_ARCHIVE_PATH" "$PREVIOUS_ARCHIVE_PATH"; do
+            if [ -f "$GITHUB_WORKSPACE/$stale_path" ]; then
+              rm -- "$GITHUB_WORKSPACE/$stale_path"
+            fi
+          done
           git add -A -- \
             "$ARCHIVE_PATH" \
             "$STALE_ARCHIVE_PATH" \
+            "$PREVIOUS_ARCHIVE_PATH" \
             shared/src/commonMain/kotlin/com/copyacgn/data/cloud/CloudNetwork.kt \
             shared/src/commonMain/kotlin/com/copyacgn/data/provider/BuiltInProvider.kt \
             shared/src/commonMain/kotlin/com/copyacgn/data/provider/copymanga/CopyMangaJsonParser.kt \
