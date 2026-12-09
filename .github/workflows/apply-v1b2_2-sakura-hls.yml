@@ -317,7 +317,7 @@ jobs:
           if source_root.is_dir():
               with zipfile.ZipFile(source_archive, "w", compression=zipfile.ZIP_DEFLATED) as archive:
                   for path in sorted(source_root.rglob("*.kt")):
-                      archive.write(path, path.relative_to(Path.cwd()))
+                      archive.write(path, path.as_posix())
                       source_count += 1
 
           scan_report = artifacts / "generated-js-regex-scan.txt"
