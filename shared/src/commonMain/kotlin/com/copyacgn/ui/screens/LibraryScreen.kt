@@ -41,6 +41,7 @@ import com.copyacgn.ui.components.ContentTypeFilter
 import com.copyacgn.ui.components.EmptyState
 import com.copyacgn.ui.components.WorkCover
 import com.copyacgn.ui.components.displayName
+import com.copyacgn.ui.reader.displaySourceText
 import com.copyacgn.ui.state.AppUiState
 import com.copyacgn.ui.state.resolveLibraryItems
 
@@ -155,7 +156,7 @@ private fun LibraryWorkCard(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
-                    work.title,
+                    displaySourceText(work.title),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 2,

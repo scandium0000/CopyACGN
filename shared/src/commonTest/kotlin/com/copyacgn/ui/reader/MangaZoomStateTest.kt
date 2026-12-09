@@ -101,4 +101,63 @@ class MangaZoomStateTest {
         assertTrue(state.offset.x in -800.1f..-799.9f)
         assertTrue(state.offset.y in 1_199.9f..1_200.1f)
     }
+
+    @Test
+    fun longStripUsesAStableTopLeftTransformOriginWhenTheVisibleSliceMoves() {
+        val state = MangaZoomState()
+        state.updateLayerSize(IntSize(400, 3_000))
+        state.updateLongStripViewport(IntSize(400, 800), itemVisibleTop = 1_200f, itemVisibleBottom = 2_000f)
+        state.updateImageSize(Size(800f, 6_000f))
+
+        assertEquals(0f, state.transformOrigin.pivotFractionX)
+        assertEquals(0f, state.transformOrigin.pivotFractionY)
+
+        // The point under the centroid (200, 1,600) remains fixed after the pinch.
+        state.zoomBy(2f, Offset(200f, 1_600f))
+        assertEquals(2f, state.scale)
+        assertEquals(Offset(-200f, -1_600f), state.offset)
+
+        // Scrolling changes only the visible clip; it must not move the image's transform origin.
+        state.updateLongStripViewport(IntSize(400, 800), itemVisibleTop = 1_500f, itemVisibleBottom = 2_300f)
+        assertEquals(0f, state.transformOrigin.pivotFractionX)
+        assertEquals(0f, state.transformOrigin.pivotFractionY)
+        assertEquals(Offset(-200f, -1_600f), state.offset)
+    }
+
+    @Test
+    fun restoringLongStripZoomAnchorsTheCurrentVisibleSliceCentre() {
+        val state = MangaZoomState()
+        state.restoreScale(2f)
+        state.updateLayerSize(IntSize(400, 3_000))
+        state.updateLongStripViewport(IntSize(400, 800), itemVisibleTop = 1_200f, itemVisibleBottom = 2_000f)
+        state.updateImageSize(Size(800f, 6_000f))
+
+        assertEquals(Offset(-200f, -1_600f), state.offset)
+    }
+
+    @Test
+    fun longStripFillWidthUsesTheFullPageHeightAndClampsTheVisibleWindow() {
+        val state = MangaZoomState()
+        state.updateLayerSize(IntSize(400, 3_000))
+        state.updateLongStripViewport(IntSize(400, 800), itemVisibleTop = 0f, itemVisibleBottom = 800f)
+        state.updateImageSize(Size(800f, 6_000f))
+        state.zoomBy(2f, Offset(200f, 400f))
+        state.panBy(Offset(0f, -20_000f))
+
+        // FillWidth is 400 x 3,000 before zoom, so the bottom edge is clamped to y=800.
+        assertEquals(-5_200f, state.offset.y, 0.01f)
+    }
+
+    @Test
+    fun longStripPanAtTheBottomCannotExposeSpaceBelowThePage() {
+        val state = MangaZoomState()
+        state.updateLayerSize(IntSize(400, 3_000))
+        state.updateLongStripViewport(IntSize(400, 800), itemVisibleTop = 2_200f, itemVisibleBottom = 3_000f)
+        state.updateImageSize(Size(800f, 6_000f))
+        state.zoomBy(2f, Offset(200f, 2_600f))
+        state.panBy(Offset(0f, -20_000f))
+
+        assertEquals(-3_000f, state.offset.y, 0.01f)
+    }
+
 }

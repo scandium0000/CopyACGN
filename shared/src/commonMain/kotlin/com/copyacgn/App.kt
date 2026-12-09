@@ -22,6 +22,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -63,6 +64,8 @@ import com.copyacgn.ui.screens.NetworkToolboxScreen
 import com.copyacgn.ui.screens.ProfileScreen
 import com.copyacgn.ui.screens.SearchScreen
 import com.copyacgn.ui.screens.ReaderScreen
+import com.copyacgn.ui.reader.LocalGlobalTraditionalToSimplified
+import com.copyacgn.ui.reader.displaySourceText
 import com.copyacgn.ui.state.AppController
 import com.copyacgn.ui.state.AppDestination
 import com.copyacgn.ui.state.AppTab
@@ -78,6 +81,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
 import kotlinx.serialization.Serializable
 import com.russhwolf.settings.Settings
+import kotlinx.coroutines.launch
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
 
@@ -160,6 +164,7 @@ fun App() {
     val homeState by homeController.state.collectAsState()
     val categoryState by categoryController.state.collectAsState()
     val networkState by networkController.state.collectAsState()
+    val readerPreferences by readerPreferencesRepository.preferences.collectAsState()
 
     DisposableEffect(
         builtInProvider,
@@ -182,8 +187,9 @@ fun App() {
     }
 
     CopyAcgnTheme(darkThemeOverride = state.darkThemeOverride) {
-        Surface(modifier = Modifier.fillMaxSize()) {
-            NavHost(
+        CompositionLocalProvider(LocalGlobalTraditionalToSimplified provides readerPreferences.convertTraditionalToSimplified) {
+            Surface(modifier = Modifier.fillMaxSize()) {
+                NavHost(
                 navController = navController,
                 startDestination = HomeRoute,
             ) {
@@ -377,12 +383,19 @@ fun App() {
                 composable<AppearanceSettingsRoute> {
                     AppearanceSettingsScreen(
                         state = state,
+                        convertTraditionalToSimplified = readerPreferences.convertTraditionalToSimplified,
                         onBack = { navController.popBackStack() },
                         onSelectTheme = controller::setDarkThemeOverride,
+                        onToggleTraditionalToSimplified = { enabled ->
+                            scope.launch {
+                                readerPreferencesRepository.update { it.copy(convertTraditionalToSimplified = enabled) }
+                            }
+                        },
                     )
                 }
                 composable<AboutRoute> {
                     AboutScreen(onBack = { navController.popBackStack() })
+                }
                 }
             }
         }
@@ -467,7 +480,7 @@ private fun MainScaffold(
                         Text(if (selectedTab == AppTab.HOME) "CopyACGN" else selectedTab.label)
                         if (selectedTab == AppTab.HOME) {
                             Text(
-                                state.providerDisplayName,
+                                displaySourceText(state.providerDisplayName),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,

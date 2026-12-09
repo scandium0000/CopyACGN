@@ -16,9 +16,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -28,8 +30,10 @@ import com.copyacgn.ui.state.AppUiState
 @Composable
 fun AppearanceSettingsScreen(
     state: AppUiState,
+    convertTraditionalToSimplified: Boolean,
     onBack: () -> Unit,
     onSelectTheme: (Boolean?) -> Unit,
+    onToggleTraditionalToSimplified: (Boolean) -> Unit,
 ) {
     Scaffold(
         topBar = {
@@ -78,6 +82,30 @@ fun AppearanceSettingsScreen(
                         "当前主题选择保存在本次应用状态中；持久化偏好设置将在设置存储接入后启用。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("全局繁转简", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "应用于首页、分类、搜索、收藏、作品详情和阅读正文；只改变显示，不修改来源数据。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = convertTraditionalToSimplified,
+                        onCheckedChange = onToggleTraditionalToSimplified,
                     )
                 }
             }

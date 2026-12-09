@@ -52,6 +52,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -97,6 +98,8 @@ import com.copyacgn.domain.model.ProgressPayload
 import com.copyacgn.domain.model.ReaderPalette
 import com.copyacgn.domain.model.ReaderPreferences
 import com.copyacgn.ui.reader.ChineseConverter
+import com.copyacgn.ui.reader.LocalGlobalTraditionalToSimplified
+import com.copyacgn.ui.reader.displaySourceText
 import com.copyacgn.ui.reader.MangaZoomState
 import com.copyacgn.ui.reader.NovelPageBlock
 import com.copyacgn.ui.reader.NovelPageSlice
@@ -364,8 +367,8 @@ private fun MangaReaderScreen(
             TopAppBar(
                 title = {
                     Column {
-                        Text(workTitle, maxLines = 1)
-                        Text(chapter.title, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                        Text(displaySourceText(workTitle), maxLines = 1)
+                        Text(displaySourceText(chapter.title), style = MaterialTheme.typography.labelSmall, maxLines = 1)
                     }
                 },
                 navigationIcon = { IconButton(onClick = ::exitMangaReader) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") } },
@@ -436,6 +439,16 @@ private fun MangaReaderScreen(
                             MangaZoomState().apply {
                                 if (savedPage?.pageId == page.id) restoreScale(savedPage.zoom)
                             }
+                        }
+                        val visibleItem = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == page.id }
+                        val itemVisibleTop = visibleItem?.let {
+                            (-it.offset).toFloat().coerceIn(0f, it.size.toFloat())
+                        } ?: 0f
+                        val itemVisibleBottom = visibleItem?.let {
+                            (readerViewportSize.height - it.offset).toFloat().coerceIn(itemVisibleTop, it.size.toFloat())
+                        } ?: 0f
+                        SideEffect {
+                            zoomState.updateLongStripViewport(readerViewportSize, itemVisibleTop, itemVisibleBottom)
                         }
                         ZoomableMangaImage(
                             page = page,
@@ -587,8 +600,11 @@ private fun ZoomableMangaImage(
     val imageModifier = if (longStrip) Modifier.fillMaxWidth() else Modifier.fillMaxSize()
     Box(
         modifier = (if (longStrip) Modifier.fillMaxWidth() else Modifier.fillMaxSize())
-            .clipToBounds()
-            .onSizeChanged(zoomState::updateViewport)
+            .then(if (longStrip) Modifier else Modifier.clipToBounds())
+            .onSizeChanged { size ->
+                zoomState.updateLayerSize(size)
+                if (!longStrip) zoomState.updateViewport(size)
+            }
             .pointerInput(page.id, zoomState) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
@@ -647,6 +663,7 @@ private fun ZoomableMangaImage(
             modifier = imageModifier.graphicsLayer(
                 scaleX = zoomState.scale,
                 scaleY = zoomState.scale,
+                transformOrigin = zoomState.transformOrigin,
                 translationX = zoomState.offset.x,
                 translationY = zoomState.offset.y,
             ),
@@ -682,17 +699,18 @@ private fun NovelReaderScreen(
     onOpenSection: (String) -> Unit,
 ) {
     val volume = state.novelVolume ?: return
-    val displayBlocks = remember(volume.blocks, preferences.convertTraditionalToSimplified) {
-        if (!preferences.convertTraditionalToSimplified) volume.blocks else volume.blocks.map { block ->
+    val globalTraditionalToSimplified = LocalGlobalTraditionalToSimplified.current
+    val displayBlocks = remember(volume.blocks, globalTraditionalToSimplified) {
+        if (!globalTraditionalToSimplified) volume.blocks else volume.blocks.map { block ->
             when (block) {
                 is NovelContentBlock.Heading -> block.copy(
-                    title = ChineseConverter.toSimplified(block.title),
+                    title = ChineseConverter.toSimplified(block.title, preserveUtf16Length = true),
                 )
                 is NovelContentBlock.Paragraph -> block.copy(
-                    text = ChineseConverter.toSimplified(block.text),
+                    text = ChineseConverter.toSimplified(block.text, preserveUtf16Length = true),
                 )
                 is NovelContentBlock.Illustration -> block.copy(
-                    caption = ChineseConverter.toSimplified(block.caption),
+                    caption = ChineseConverter.toSimplified(block.caption, preserveUtf16Length = true),
                 )
             }
         }
@@ -739,8 +757,8 @@ private fun NovelReaderScreen(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = pageColor),
                 title = {
                     Column {
-                        Text(workTitle, maxLines = 1, color = textColor)
-                        Text(volume.title, style = MaterialTheme.typography.labelSmall, color = textColor.copy(alpha = 0.7f), maxLines = 1)
+                        Text(displaySourceText(workTitle), maxLines = 1, color = textColor)
+                        Text(displaySourceText(volume.title), style = MaterialTheme.typography.labelSmall, color = textColor.copy(alpha = 0.7f), maxLines = 1)
                     }
                 },
                 navigationIcon = { IconButton(onClick = ::exitNovelReader) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回", tint = textColor) } },
@@ -799,7 +817,7 @@ private fun NovelReaderScreen(
             val headingSpacingPx = with(density) { 8.dp.toPx() }
             val paragraphSpacingPx = with(density) { preferences.novelParagraphSpacingDp.dp.toPx() }
             val pages = remember(
-                volume.blocks,
+                displayBlocks,
                 contentWidthPx,
                 contentHeightPx,
                 paragraphStyle,
@@ -1050,7 +1068,7 @@ private fun NovelReaderScreen(
                 ModalBottomSheet(onDismissRequest = { showContents = false }) {
                     Text("卷内目录", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
                     Column(Modifier.fillMaxWidth().heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
-                        volume.blocks.filterIsInstance<NovelContentBlock.Heading>().forEach { heading ->
+                        displayBlocks.filterIsInstance<NovelContentBlock.Heading>().forEach { heading ->
                             ListItem(
                                 headlineContent = { Text(heading.title) },
                                 modifier = Modifier.clickable {
@@ -1288,19 +1306,6 @@ private fun ReaderPreferencesSheet(
                     onCheckedChange = { enabled -> onUpdate { it.copy(useSerifFont = enabled) } },
                 )
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text("正文实时繁转简")
-                Switch(
-                    checked = preferences.convertTraditionalToSimplified,
-                    onCheckedChange = { enabled ->
-                        onUpdate { it.copy(convertTraditionalToSimplified = enabled) }
-                    },
-                )
-            }
             Spacer(Modifier.height(18.dp))
         }
     }
@@ -1345,7 +1350,7 @@ private fun ImagePreviewDialog(url: String, onDismiss: () -> Unit) {
         Box(
             modifier = Modifier.fillMaxSize().background(Color.Black)
                 .clipToBounds()
-                .onSizeChanged(zoomState::updateViewport)
+                .onSizeChanged { size -> zoomState.updateLayerSize(size); zoomState.updateViewport(size) }
                 .pointerInput(url, zoomState) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false)
@@ -1371,7 +1376,7 @@ private fun ImagePreviewDialog(url: String, onDismiss: () -> Unit) {
                     }
                 }
                 .pointerInput(url, zoomState) {
-                    detectTapGestures(onDoubleTap = { zoomState.toggleDoubleTap() })
+                    detectTapGestures(onDoubleTap = { tapOffset -> zoomState.toggleDoubleTap(tapOffset) })
                 },
             contentAlignment = Alignment.Center,
         ) {
@@ -1386,6 +1391,7 @@ private fun ImagePreviewDialog(url: String, onDismiss: () -> Unit) {
                 modifier = Modifier.fillMaxSize().graphicsLayer(
                     scaleX = zoomState.scale,
                     scaleY = zoomState.scale,
+                    transformOrigin = zoomState.transformOrigin,
                     translationX = zoomState.offset.x,
                     translationY = zoomState.offset.y,
                 ),

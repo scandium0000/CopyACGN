@@ -60,6 +60,7 @@ import com.copyacgn.ui.components.ErrorBanner
 import com.copyacgn.ui.components.LoadingState
 import com.copyacgn.ui.components.WorkCover
 import com.copyacgn.ui.components.displayName
+import com.copyacgn.ui.reader.displaySourceText
 import com.copyacgn.ui.state.AppUiState
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -75,7 +76,7 @@ fun DetailScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(detail?.summary?.title ?: "作品详情", maxLines = 1) },
+                title = { Text(displaySourceText(detail?.summary?.title ?: "作品详情"), maxLines = 1) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
@@ -163,7 +164,7 @@ private fun DetailContent(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text(
-                            work.title,
+                            displaySourceText(work.title),
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             maxLines = 4,
@@ -183,7 +184,7 @@ private fun DetailContent(
                         }
                         if (work.authors.isNotEmpty()) {
                             Text(
-                                work.authors.joinToString(" / "),
+                                displaySourceText(work.authors.joinToString(" / ")),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 2,
@@ -203,7 +204,7 @@ private fun DetailContent(
                         )
                         if (metadata.isNotEmpty()) {
                             Text(
-                                metadata.joinToString("\n"),
+                                displaySourceText(metadata.joinToString("\n")),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -232,7 +233,7 @@ private fun DetailContent(
                     Icon(Icons.Rounded.PlayArrow, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        readingTarget?.label ?: "暂无可读内容",
+                        displaySourceText(readingTarget?.label ?: "暂无可读内容"),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -251,7 +252,7 @@ private fun DetailContent(
                                 color = MaterialTheme.colorScheme.secondaryContainer,
                                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                             ) {
-                                Text(tag, modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp), style = MaterialTheme.typography.labelMedium)
+                                Text(displaySourceText(tag), modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp), style = MaterialTheme.typography.labelMedium)
                             }
                         }
                     }
@@ -269,7 +270,7 @@ private fun DetailContent(
                             credit.personType,
                         ).joinToString(" · ")
                         Text(
-                            credit.name + if (subtitle.isBlank()) "" else " · $subtitle",
+                            displaySourceText(credit.name + if (subtitle.isBlank()) "" else " · $subtitle"),
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }
@@ -279,7 +280,7 @@ private fun DetailContent(
 
         item {
             DetailSectionCard(title = "作品简介") {
-                val description = detail.description.ifBlank { "数据源暂未提供作品简介。" }
+                val description = displaySourceText(detail.description.ifBlank { "数据源暂未提供作品简介。" })
                 Text(
                     text = description,
                     style = MaterialTheme.typography.bodyMedium,
@@ -326,7 +327,7 @@ private fun DetailContent(
                         modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(line.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(displaySourceText(line.title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.weight(1f))
                         Text("${lineEpisodes.size} 集", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -463,7 +464,7 @@ private fun CompactStructureCell(
             verticalArrangement = Arrangement.Center,
         ) {
             Text(
-                title,
+                displaySourceText(title),
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Medium,
                 maxLines = 2,

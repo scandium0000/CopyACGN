@@ -28,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import com.copyacgn.ui.state.AppUiState
+import com.copyacgn.ui.reader.displaySourceText
 
 /** A compact profile hub. Each group links to one focused management route. */
 @Composable
@@ -81,7 +82,7 @@ fun ProfileScreen(
                         )
                     }
                     Text(
-                        "当前数据源：${state.providerDisplayName}",
+                        "当前数据源：${displaySourceText(state.providerDisplayName)}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -114,8 +115,8 @@ fun ProfileScreen(
         item {
             ProfileGroup(title = "外观与偏好") {
                 ProfileActionRow(
-                    title = "主题设置",
-                    subtitle = "跟随系统、浅色与深色模式",
+                    title = "外观与语言",
+                    subtitle = "主题模式与全局繁简显示",
                     icon = { Text("◐", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary) },
                     onClick = onOpenAppearance,
                 )

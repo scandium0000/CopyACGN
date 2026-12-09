@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.SubcomposeAsyncImage
 import com.copyacgn.domain.model.ContentType
 import com.copyacgn.domain.model.WorkSummary
+import com.copyacgn.ui.reader.displaySourceText
 import com.copyacgn.domain.provider.FilterDimension
 import com.copyacgn.domain.provider.FilterGroup
 
@@ -178,7 +179,7 @@ fun ProviderFilterPanel(
                 groups.forEach { group ->
                     Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
                         Text(
-                            group.label,
+                            displaySourceText(group.label),
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Medium,
                         )
@@ -189,7 +190,7 @@ fun ProviderFilterPanel(
                                     selected = option.value in selectedFilters[group.dimension].orEmpty(),
                                     onClick = { onToggle(group.dimension, option.value) },
                                     label = {
-                                        Text(option.label + (option.count?.let { " ($it)" } ?: ""))
+                                        Text(displaySourceText(option.label) + (option.count?.let { " ($it)" } ?: ""))
                                     },
                                 )
                             }
@@ -286,16 +287,16 @@ fun WorkCard(
             }
             Column(Modifier.padding(horizontal = 8.dp, vertical = 7.dp)) {
                 Text(
-                    text = work.title,
+                    text = displaySourceText(work.title),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 2,
                     minLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val supporting = work.authors.joinToString(" / ").ifBlank {
+                val supporting = displaySourceText(work.authors.joinToString(" / ").ifBlank {
                     work.platform ?: work.releaseDate ?: work.type.displayName()
-                }
+                })
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = supporting,
@@ -331,7 +332,7 @@ fun WorkCover(
         if (work.coverUrl != null) {
             SubcomposeAsyncImage(
                 model = work.coverUrl,
-                contentDescription = "${work.title}封面",
+                contentDescription = "${displaySourceText(work.title)}封面",
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
                 loading = { CoverFallback(work, showFallbackText = false) },
@@ -361,7 +362,7 @@ private fun CoverFallback(work: WorkSummary, showFallbackText: Boolean) {
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = work.title,
+                    text = displaySourceText(work.title),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     maxLines = 3,

@@ -24,6 +24,7 @@ class ReaderPreferencesRepositoryTest {
                 novelLineHeightMultiplier = 1.9f,
                 palette = ReaderPalette.WARM,
                 useSerifFont = true,
+                convertTraditionalToSimplified = true,
             )
         }
 
@@ -34,6 +35,7 @@ class ReaderPreferencesRepositoryTest {
         assertEquals(1.9f, restored.novelLineHeightMultiplier)
         assertEquals(ReaderPalette.WARM, restored.palette)
         assertEquals(true, restored.useSerifFont)
+        assertEquals(true, restored.convertTraditionalToSimplified)
     }
 
     @Test

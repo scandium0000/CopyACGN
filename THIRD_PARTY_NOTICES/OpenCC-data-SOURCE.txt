@@ -1,0 +1,5 @@
+OpenCC Traditional-to-Simplified dictionary data
+Source: https://github.com/nk2028/opencc-data/tree/23eeba67ba899886849ebc8e13bc9a55d3a84977
+Configuration: data/config/t2s.json (verified and retained in OpenCC-t2s-config.json)
+The dictionaries are used locally and bundled into the application at build time.
+License: Apache-2.0; see OpenCC-data-LICENSE.txt.

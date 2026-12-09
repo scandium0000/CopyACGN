@@ -45,6 +45,7 @@ import com.copyacgn.ui.components.ContentTypeFilter
 import com.copyacgn.ui.components.WorkCard
 import com.copyacgn.ui.components.WorkCover
 import com.copyacgn.ui.components.displayName
+import com.copyacgn.ui.reader.displaySourceText
 import com.copyacgn.ui.state.AppUiState
 import com.copyacgn.ui.state.HomeController
 import com.copyacgn.ui.state.HomeShelfUiState
@@ -352,7 +353,7 @@ private fun FeaturedCarousel(
                         color = Color(0xFFB8D2FF),
                     )
                     Text(
-                        work.title,
+                        displaySourceText(work.title),
                         style = MaterialTheme.typography.titleLarge,
                         color = Color.White,
                         fontWeight = FontWeight.Bold,
@@ -360,7 +361,7 @@ private fun FeaturedCarousel(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        work.authors.joinToString(" / ").ifBlank { "查看作品详情" },
+                        displaySourceText(work.authors.joinToString(" / ").ifBlank { "查看作品详情" }),
                         style = MaterialTheme.typography.bodySmall,
                         color = Color.White.copy(alpha = 0.88f),
                         maxLines = 1,
