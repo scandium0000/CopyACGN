@@ -97,17 +97,63 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          grep -q 'Apache License' LICENSE
-          grep -q 'media3 = "1.11.1"' gradle/libs.versions.toml
-          grep -q 'androidx.media3:media3-exoplayer' THIRD_PARTY_NOTICES.md
-          grep -q 'Apache License 2.0' THIRD_PARTY_NOTICES.md
-          test -s androidApp/src/main/assets/licenses/LICENSE
-          test -s androidApp/src/main/assets/licenses/THIRD_PARTY_NOTICES.md
-          test -s androidApp/src/main/assets/licenses/NOTICE
-          if grep -Eiq 'ffmpeg|libvlc|mpv|lgpl|gpl' androidApp/build.gradle.kts gradle/libs.versions.toml; then
-            echo "Unexpected media runtime or LGPL/GPL marker found in the Android dependency declarations."
-            exit 1
-          fi
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          import tomllib
+
+          license_text = Path("LICENSE").read_text(encoding="utf-8")
+          notices = Path("THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+          catalog = tomllib.loads(Path("gradle/libs.versions.toml").read_text(encoding="utf-8"))
+          android_gradle = Path("androidApp/build.gradle.kts").read_text(encoding="utf-8")
+
+          if not license_text.startswith("Apache License\nVersion 2.0"):
+              raise SystemExit("The repository LICENSE is not Apache License 2.0.")
+          if catalog.get("versions", {}).get("media3") != "1.11.1":
+              raise SystemExit("Media3 must remain pinned to version 1.11.1 for this V1-A package.")
+
+          expected = {
+              "media3-exoplayer": "androidx.media3:media3-exoplayer",
+              "media3-ui": "androidx.media3:media3-ui",
+          }
+          libraries = catalog.get("libraries", {})
+          for alias, coordinate in expected.items():
+              actual = libraries.get(alias, {}).get("module")
+              if actual != coordinate:
+                  raise SystemExit(f"Unexpected {alias} Maven coordinate: {actual!r}")
+              gradle_alias = "libs." + alias.replace("-", ".")
+              if f"implementation({gradle_alias})" not in android_gradle:
+                  raise SystemExit(f"Android app does not declare {gradle_alias}.")
+
+          if "AndroidX Media3 (ExoPlayer)" not in notices or "Apache License 2.0" not in notices:
+              raise SystemExit("Media3 Apache-2.0 attribution is missing from THIRD_PARTY_NOTICES.md.")
+
+          # Inspect dependency coordinates only. Do not search arbitrary Gradle text:
+          # packaging exclusions such as META-INF/LGPL2.1 are not dependencies.
+          coordinates = {
+              alias: spec.get("module", "")
+              for alias, spec in libraries.items()
+              if isinstance(spec, dict)
+          }
+          forbidden = {
+              alias: coordinate
+              for alias, coordinate in coordinates.items()
+              if re.search(r"(?:ffmpeg|libvlc|mpv)", coordinate, re.IGNORECASE)
+          }
+          if forbidden:
+              raise SystemExit(f"Unapproved media runtime coordinates were declared: {forbidden}")
+
+          for path in (
+              "androidApp/src/main/assets/licenses/LICENSE",
+              "androidApp/src/main/assets/licenses/THIRD_PARTY_NOTICES.md",
+              "androidApp/src/main/assets/licenses/NOTICE",
+          ):
+              if not Path(path).is_file() or Path(path).stat().st_size == 0:
+                  raise SystemExit(f"APK license bundle is missing or empty: {path}")
+
+          print("Apache-2.0 project license, pinned Media3 coordinates, attribution and APK license bundle verified.")
+          print("No FFmpeg, libVLC or mpv playback runtime is declared in the version catalog.")
+          PY
 
       - name: Set up JDK 21
         uses: actions/setup-java@v5
