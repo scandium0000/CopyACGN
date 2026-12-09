@@ -178,3 +178,52 @@ internal class MangaZoomState {
         return Offset(x, y)
     }
 }
+
+
+/**
+ * Tracks pointer geometry without interpreting a pointer-count change as finger movement.
+ * In particular, the centroid jumps when a two-pointer gesture becomes a one-pointer gesture.
+ */
+internal class MangaGestureTracker {
+    private var previousPointerCount = 0
+    private var previousCentroid: Offset? = null
+    private var previousSpan = 0f
+
+    /** Returns true when a stable pointer set produced a transform. */
+    fun update(
+        zoomState: MangaZoomState,
+        pointerCount: Int,
+        centroid: Offset,
+        span: Float,
+    ): Boolean {
+        if (pointerCount <= 0) {
+            reset()
+            return false
+        }
+
+        val previous = previousCentroid
+        val samePointerCount = pointerCount == previousPointerCount
+        val shouldTransform = samePointerCount && (pointerCount >= 2 || zoomState.scale > 1.01f)
+        if (shouldTransform) {
+            val panDelta = previous?.let { centroid - it } ?: Offset.Zero
+            val zoomFactor = if (pointerCount >= 2 && previousSpan > 0f && span > 0f) {
+                span / previousSpan
+            } else {
+                1f
+            }
+            zoomState.transformBy(zoomFactor, previous ?: centroid, panDelta)
+        }
+
+        // Always establish a fresh baseline after a count change. Never apply the centroid jump.
+        previousPointerCount = pointerCount
+        previousCentroid = centroid
+        previousSpan = span
+        return shouldTransform
+    }
+
+    fun reset() {
+        previousPointerCount = 0
+        previousCentroid = null
+        previousSpan = 0f
+    }
+}

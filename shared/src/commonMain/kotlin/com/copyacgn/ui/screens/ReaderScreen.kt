@@ -101,6 +101,7 @@ import com.copyacgn.ui.reader.ChineseConverter
 import com.copyacgn.ui.reader.LocalGlobalTraditionalToSimplified
 import com.copyacgn.ui.reader.displaySourceText
 import com.copyacgn.ui.reader.MangaZoomState
+import com.copyacgn.ui.reader.MangaGestureTracker
 import com.copyacgn.ui.reader.NovelPageBlock
 import com.copyacgn.ui.reader.NovelPageSlice
 import com.copyacgn.ui.reader.NovelPaginator
@@ -609,26 +610,27 @@ private fun ZoomableMangaImage(
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
                     val startingScale = zoomState.scale
-                    var previousCentroid: Offset? = null
-                    var previousSpan = 0f
+                    val gestureTracker = MangaGestureTracker()
+                    var consumedTransformGesture = false
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Main)
                         val pressed = event.changes.filter { it.pressed }
                         if (pressed.isEmpty()) break
                         val centroid = centroidOf(pressed)
                         val span = averageSpan(pressed, centroid)
-                        val transforming = pressed.size >= 2 || zoomState.scale > 1.01f
-                        if (transforming) {
-                            val previous = previousCentroid
-                            val pan = if (previous == null) Offset.Zero else centroid - previous
-                            val zoom = if (pressed.size >= 2 && previousSpan > 0f) span / previousSpan else 1f
-                            // Scale around the previous centroid, then apply the centroid movement
-                            // once. Using the current centroid and adding pan double-counts motion.
-                            zoomState.transformBy(zoom, previous ?: centroid, pan)
+                        val isTransformGesture =
+                            pressed.size >= 2 || zoomState.scale > 1.01f || consumedTransformGesture
+
+                        // A 2->1 or 1->2 pointer transition only resets the centroid/span baseline.
+                        // The centroid jump must not be applied as an image pan.
+                        gestureTracker.update(zoomState, pressed.size, centroid, span)
+
+                        // Keep the transition event consumed too, otherwise LazyColumn may take
+                        // the remaining finger as a scroll exactly as the pinch is released.
+                        if (isTransformGesture) {
+                            consumedTransformGesture = true
                             pressed.forEach { it.consume() }
                         }
-                        previousCentroid = centroid
-                        previousSpan = span
                     }
                     onScaleChanged(zoomState.scale > 1.01f)
                     if (kotlin.math.abs(zoomState.scale - startingScale) > 0.01f) {
@@ -1354,24 +1356,21 @@ private fun ImagePreviewDialog(url: String, onDismiss: () -> Unit) {
                 .pointerInput(url, zoomState) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false)
-                        var previousCentroid: Offset? = null
-                        var previousSpan = 0f
+                        val gestureTracker = MangaGestureTracker()
+                        var consumedTransformGesture = false
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Main)
                             val pressed = event.changes.filter { it.pressed }
                             if (pressed.isEmpty()) break
                             val center = centroidOf(pressed)
                             val span = averageSpan(pressed, center)
-                            if (pressed.size >= 2 || zoomState.scale > 1.01f) {
-                                val pan = previousCentroid?.let { center - it } ?: Offset.Zero
-                                val zoom = if (pressed.size >= 2 && previousSpan > 0f) {
-                                    span / previousSpan
-                                } else 1f
-                                zoomState.transformBy(zoom, previousCentroid ?: center, pan)
+                            val isTransformGesture =
+                                pressed.size >= 2 || zoomState.scale > 1.01f || consumedTransformGesture
+                            gestureTracker.update(zoomState, pressed.size, center, span)
+                            if (isTransformGesture) {
+                                consumedTransformGesture = true
                                 pressed.forEach { it.consume() }
                             }
-                            previousCentroid = center
-                            previousSpan = span
                         }
                     }
                 }

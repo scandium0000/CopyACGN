@@ -47,4 +47,27 @@ class ReaderPreferencesRepositoryTest {
             com.copyacgn.domain.model.ReaderPreferences(novelLineHeightMultiplier = 0.5f)
         }
     }
+
+    @Test
+    fun globalTraditionalToSimplifiedIsEnabledByDefaultForFreshInstall() = runTest {
+        val repository = SettingsReaderPreferencesRepository(MapSettings(mutableMapOf()))
+        assertEquals(true, repository.preferences.value.convertTraditionalToSimplified)
+    }
+
+    @Test
+    fun existingInstallIsMigratedToEnabledOnceAndCanLaterOptOut() = runTest {
+        val settings = MapSettings(mutableMapOf())
+        settings.putString(
+            "copyacgn.reader.preferences.v1",
+            """{"convertTraditionalToSimplified":false}""",
+        )
+
+        val upgraded = SettingsReaderPreferencesRepository(settings)
+        assertEquals(true, upgraded.preferences.value.convertTraditionalToSimplified)
+
+        upgraded.update { it.copy(convertTraditionalToSimplified = false) }
+        val restored = SettingsReaderPreferencesRepository(settings)
+        assertEquals(false, restored.preferences.value.convertTraditionalToSimplified)
+    }
+
 }

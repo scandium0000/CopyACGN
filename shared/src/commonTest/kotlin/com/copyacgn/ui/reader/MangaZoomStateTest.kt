@@ -160,4 +160,26 @@ class MangaZoomStateTest {
         assertEquals(-3_000f, state.offset.y, 0.01f)
     }
 
+
+    @Test
+    fun pointerCountChangesResetTheCentroidBaselineWithoutMovingTheImage() {
+        val state = MangaZoomState()
+        state.updateViewport(IntSize(100, 100))
+        state.updateImageSize(Size(100f, 100f))
+        state.zoomBy(2f)
+
+        val tracker = MangaGestureTracker()
+        assertEquals(false, tracker.update(state, 2, Offset(50f, 50f), 20f))
+        assertEquals(true, tracker.update(state, 2, Offset(55f, 50f), 20f))
+        val offsetAfterPinch = state.offset
+
+        // One finger remains after the other is lifted. Its new centroid is not a pan delta.
+        assertEquals(false, tracker.update(state, 1, Offset(100f, 50f), 0f))
+        assertEquals(offsetAfterPinch, state.offset)
+
+        // Movement after the new one-finger baseline is established remains a valid pan.
+        assertEquals(true, tracker.update(state, 1, Offset(105f, 50f), 0f))
+        assertEquals(offsetAfterPinch + Offset(5f, 0f), state.offset)
+    }
+
 }

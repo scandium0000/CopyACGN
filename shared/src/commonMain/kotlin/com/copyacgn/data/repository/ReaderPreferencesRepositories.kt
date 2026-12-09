@@ -34,16 +34,29 @@ class SettingsReaderPreferencesRepository(
     }
 
     private fun readPreferences(): ReaderPreferences {
-        val raw = settings.getStringOrNull(storageKey) ?: return ReaderPreferences()
-        if (raw.isBlank()) return ReaderPreferences()
-        return runCatching { json.decodeFromString<ReaderPreferences>(raw) }
-            .getOrElse {
-                val backupKey = "$storageKey.corrupt-backup"
-                if (settings.getStringOrNull(backupKey) == null) {
-                    runCatching { settings.putString(backupKey, raw) }
+        val raw = settings.getStringOrNull(storageKey)
+        val decoded = when {
+            raw.isNullOrBlank() -> ReaderPreferences()
+            else -> runCatching { json.decodeFromString<ReaderPreferences>(raw) }
+                .getOrElse {
+                    val backupKey = "$storageKey.corrupt-backup"
+                    if (settings.getStringOrNull(backupKey) == null) {
+                        runCatching { settings.putString(backupKey, raw) }
+                    }
+                    ReaderPreferences()
                 }
-                ReaderPreferences()
-            }
+        }
+
+        // One-time upgrade migration: turn the global display conversion on for existing installs.
+        // The marker prevents overriding a user's later choice to turn it off.
+        val migrationKey = "$storageKey.global-t2s-default-v1"
+        if (settings.getStringOrNull(migrationKey) != "done") {
+            val migrated = decoded.copy(convertTraditionalToSimplified = true)
+            settings.putString(storageKey, json.encodeToString(migrated))
+            settings.putString(migrationKey, "done")
+            return migrated
+        }
+        return decoded
     }
 
     private companion object {
