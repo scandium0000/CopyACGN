@@ -12,7 +12,7 @@ on:
       repair_archive_path:
         description: Repository-relative path to this CI repair ZIP
         required: true
-        default: copyacgn-v1b2_2-sakura-hls-repair-v4.zip
+        default: copyacgn-v1b2_2-sakura-hls-repair-v5.zip
         type: string
 
 permissions:
@@ -49,7 +49,7 @@ jobs:
           repo = Path(os.environ["GITHUB_WORKSPACE"]).resolve()
           runner_temp = Path(os.environ["RUNNER_TEMP"]).resolve()
           expected_base_sha256 = "dab41c544053c4dfcb7aad06a7834a1876d02a8f87a13994238de5db74cd1ed5"
-          expected_repair_sha256 = "d0f2994a9311398c6a992b583778647236554322ae19230866960421537772ce"
+          expected_repair_sha256 = "ebcc2a2a331da0783c757201c9985459f6d194322ea1aa9d785c7616cc77bda6"
 
           required_base = {
               "README.txt", "apply_v1b2_sakura.py", "docs/V1_B2_2_SAKURA_HLS.md",
@@ -267,6 +267,7 @@ jobs:
           # Remove earlier overlays uploaded during previous attempts.
           rm -f -- "$GITHUB_WORKSPACE/copyacgn-v1b2_2-sakura-hls-repair.zip"
           rm -f -- "$GITHUB_WORKSPACE/copyacgn-v1b2_2-sakura-hls-repair-v3.zip"
+          rm -f -- "$GITHUB_WORKSPACE/copyacgn-v1b2_2-sakura-hls-repair-v4.zip"
           git add -A -- \
             "$BASE_ARCHIVE_PATH" \
             "$REPAIR_ARCHIVE_PATH" \
@@ -277,7 +278,8 @@ jobs:
             androidApp/
           for old_archive in \
             copyacgn-v1b2_2-sakura-hls-repair.zip \
-            copyacgn-v1b2_2-sakura-hls-repair-v3.zip; do
+            copyacgn-v1b2_2-sakura-hls-repair-v3.zip \
+            copyacgn-v1b2_2-sakura-hls-repair-v4.zip; do
             if git ls-files --error-unmatch "$old_archive" >/dev/null 2>&1; then
               git add -A -- "$old_archive"
             fi
