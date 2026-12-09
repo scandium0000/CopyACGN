@@ -49,7 +49,7 @@ jobs:
           if repo not in archive.parents or not archive.is_file() or archive.suffix.lower() != ".zip":
               raise SystemExit(f"Sakura HLS update ZIP not found: {raw}")
 
-          expected = "34a5e4700ee160408055ac13b2c9ccca577fafe945b65b91c24b47fc455c3856"
+          expected = "0c3eb88ce22af4033b8c0e5dc4f1025417ef62b4a6efa3e32a6f732a4862ede6"
           actual = hashlib.sha256(archive.read_bytes()).hexdigest()
           if not hmac.compare_digest(actual, expected):
               raise SystemExit(f"ZIP SHA-256 mismatch: expected {expected}, got {actual}")
