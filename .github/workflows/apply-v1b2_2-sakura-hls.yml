@@ -48,32 +48,23 @@ jobs:
 
           repo = Path(os.environ["GITHUB_WORKSPACE"]).resolve()
           runner_temp = Path(os.environ["RUNNER_TEMP"]).resolve()
-
           expected_base_sha256 = "dab41c544053c4dfcb7aad06a7834a1876d02a8f87a13994238de5db74cd1ed5"
           expected_repair_sha256 = "05cb140a5ce666ee1bfefd684156e860552fa7881017fc28c47cff0f5cbc02b7"
 
           required_base = {
-              "README.txt",
-              "apply_v1b2_sakura.py",
-              "docs/V1_B2_2_SAKURA_HLS.md",
-              "manifest.json",
-              "src/AnimeOnlinePlaybackActivity.kt",
-              "src/DirectMediaSourceParser.kt",
-              "src/ExternalPlayerHtmlNetworkTest.kt",
-              "src/SakuraCustomHlsParserTest.kt",
-              "src/SakuraPlaybackIntegrationTest.kt",
+              "README.txt", "apply_v1b2_sakura.py", "docs/V1_B2_2_SAKURA_HLS.md",
+              "manifest.json", "src/AnimeOnlinePlaybackActivity.kt",
+              "src/DirectMediaSourceParser.kt", "src/ExternalPlayerHtmlNetworkTest.kt",
+              "src/SakuraCustomHlsParserTest.kt", "src/SakuraPlaybackIntegrationTest.kt",
           }
           required_repair = {
-              "README.txt",
-              "apply_repair.py",
-              "manifest.json",
-              "src/shared-build.gradle.kts",
+              "README.txt", "apply_repair.py", "manifest.json", "src/shared-build.gradle.kts",
           }
 
           def resolve_archive(raw: str, label: str) -> Path:
               raw = raw.strip()
               rel = PurePosixPath(raw)
-              if not raw or rel.is_absolute() or ".." in raw.split("/") or "\\" in raw:
+              if not raw or rel.is_absolute() or ".." in rel.parts or "\\" in raw:
                   raise SystemExit(f"{label} must be a safe repository-relative path")
               archive = (repo / Path(*rel.parts)).resolve()
               if repo not in archive.parents or not archive.is_file() or archive.suffix.lower() != ".zip":
@@ -94,7 +85,7 @@ jobs:
                       name = info.filename
                       member = PurePosixPath(name)
                       mode = (info.external_attr >> 16) & 0xFFFF
-                      if member.is_absolute() or ".." in name.split("/") or "\\" in name or stat.S_ISLNK(mode):
+                      if member.is_absolute() or ".." in member.parts or "\\" in name or stat.S_ISLNK(mode):
                           raise SystemExit(f"Unsafe {label} ZIP member: {name}")
                       if info.is_dir() or info.flag_bits & 1 or name in names or name not in required:
                           raise SystemExit(f"Unexpected {label} ZIP member: {name}")
@@ -104,16 +95,14 @@ jobs:
                       target.write_bytes(zf.read(info))
               if names != required:
                   raise SystemExit(f"Missing {label} ZIP members: {sorted(required - names)}")
-              manifest = json.loads((destination / "manifest.json").read_text(encoding="utf-8"))
-              return manifest
+              return json.loads((destination / "manifest.json").read_text(encoding="utf-8"))
 
           base_archive = resolve_archive(os.environ.get("BASE_ARCHIVE_PATH", ""), "base_archive_path")
           repair_archive = resolve_archive(os.environ.get("REPAIR_ARCHIVE_PATH", ""), "repair_archive_path")
-
           base_actual = hashlib.sha256(base_archive.read_bytes()).hexdigest()
+          repair_actual = hashlib.sha256(repair_archive.read_bytes()).hexdigest()
           if not hmac.compare_digest(base_actual, expected_base_sha256):
               raise SystemExit(f"Base ZIP SHA-256 mismatch: expected {expected_base_sha256}, got {base_actual}")
-          repair_actual = hashlib.sha256(repair_archive.read_bytes()).hexdigest()
           if not hmac.compare_digest(repair_actual, expected_repair_sha256):
               raise SystemExit(f"Repair ZIP SHA-256 mismatch: expected {expected_repair_sha256}, got {repair_actual}")
 
@@ -121,22 +110,17 @@ jobs:
           repair_dir = runner_temp / "copyacgn-v1b2-2-sakura-hls-repair"
           base_manifest = extract_checked(base_archive, base_dir, required_base, "Base Sakura")
           repair_manifest = extract_checked(repair_archive, repair_dir, required_repair, "Repair")
-
           if base_manifest.get("license") != "Apache-2.0" or "access-control-bypass" not in base_manifest.get("scope", ""):
               raise SystemExit("Base Sakura HLS manifest license/scope validation failed")
           if set(base_manifest.get("files", [])) != required_base:
               raise SystemExit("Base Sakura HLS manifest file list does not match the ZIP")
-
           expected_repair_files = required_repair - {"manifest.json"}
-          if repair_manifest.get("license") != "Apache-2.0":
-              raise SystemExit("Repair manifest license validation failed")
-          if "no-access-control-bypass" not in repair_manifest.get("scope", ""):
-              raise SystemExit("Repair manifest safety-scope validation failed")
+          if repair_manifest.get("license") != "Apache-2.0" or "no-access-control-bypass" not in repair_manifest.get("scope", ""):
+              raise SystemExit("Repair manifest license/safety-scope validation failed")
           if set(repair_manifest.get("files", [])) != expected_repair_files:
               raise SystemExit("Repair manifest file list does not match the ZIP")
           for relative, expected in repair_manifest.get("sha256", {}).items():
-              file_path = repair_dir / relative
-              actual = hashlib.sha256(file_path.read_bytes()).hexdigest()
+              actual = hashlib.sha256((repair_dir / relative).read_bytes()).hexdigest()
               if not hmac.compare_digest(actual, expected):
                   raise SystemExit(f"Repair file SHA-256 mismatch: {relative}")
 
@@ -157,6 +141,20 @@ jobs:
             --repo "$GITHUB_WORKSPACE" \
             --replacement-build-file "$SAKURA_REPAIR_DIR/src/shared-build.gradle.kts"
           python3 -m py_compile "$SAKURA_REPAIR_DIR/apply_repair.py"
+
+          # The previous overlay changed this test in the wrong direction.
+          # Ktor's actual request path is /v/71106-2-4 (without a trailing slash).
+          python3 - <<'PY'
+          from pathlib import Path
+          test_file = Path("shared/src/commonTest/kotlin/com/copyacgn/data/provider/SakuraPlaybackIntegrationTest.kt")
+          source = test_file.read_text(encoding="utf-8")
+          wrong = '\"/v/71106-2-4/\"'
+          correct = '\"/v/71106-2-4\"'
+          count = source.count(wrong)
+          if count != 1:
+              raise SystemExit(f"Expected exactly one incorrect Sakura path assertion, found {count}")
+          test_file.write_text(source.replace(wrong, correct, 1), encoding="utf-8")
+          PY
           git diff --check
 
       - name: Verify Apache-2.0, public HLS boundaries and Playwright test setup
@@ -189,8 +187,8 @@ jobs:
               raise SystemExit("Legacy Karma runner configuration must not remain in the shared build")
 
           test_file = Path("shared/src/commonTest/kotlin/com/copyacgn/data/provider/SakuraPlaybackIntegrationTest.kt").read_text(encoding="utf-8")
-          if "/v/71106-2-4/\"" not in test_file:
-              raise SystemExit("Sakura integration test still expects the URL without its normalized trailing slash")
+          if '\"/v/71106-2-4\"' not in test_file or '\"/v/71106-2-4/\"' in test_file:
+              raise SystemExit("Sakura integration test must assert the path without a trailing slash")
           print("Apache-2.0, public-media boundaries, Playwright setup and Sakura URL assertion verified")
           PY
 
@@ -223,6 +221,12 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p ci-artifacts
+
+          # Playwright introduces npm dependencies. Kotlin/JS and Kotlin/Wasm use
+          # separate lock files, so refresh both before the verification build.
+          ./gradlew --no-daemon kotlinUpgradeYarnLock kotlinWasmUpgradeYarnLock
+          git diff --check
+
           set +e
           ./gradlew --no-daemon --stacktrace --warning-mode all \
             :shared:allTests \
@@ -266,6 +270,8 @@ jobs:
             shared/src/commonTest/kotlin/com/copyacgn/data/cloud/ExternalPlayerHtmlNetworkTest.kt \
             shared/build.gradle.kts \
             gradle/libs.versions.toml \
+            kotlin-js-store/yarn.lock \
+            kotlin-js-store/wasm/yarn.lock \
             androidApp/build.gradle.kts \
             androidApp/src/main/AndroidManifest.xml \
             androidApp/src/main/kotlin/com/copyacgn/MainActivity.kt \
