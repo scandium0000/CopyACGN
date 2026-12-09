@@ -195,8 +195,9 @@ jobs:
               raise SystemExit("Legacy Karma runner configuration must not remain in the shared build")
 
           test_file = Path("shared/src/commonTest/kotlin/com/copyacgn/data/provider/SakuraPlaybackIntegrationTest.kt").read_text(encoding="utf-8")
-          if '\"/v/71106-2-4\"' not in test_file or '\"/v/71106-2-4/\"' in test_file:
-              raise SystemExit("Sakura integration test must assert Ktor's encodedPath without a trailing slash")
+          expected_path_assertion = 'assertEquals("/v/71106-2-4", request.url.encodedPath.trimEnd('/'))'
+          if expected_path_assertion not in test_file:
+              raise SystemExit("Sakura integration test must normalize Ktor encodedPath with trimEnd('/') before asserting")
           print("Apache-2.0, public-media boundaries, Playwright setup and Sakura URL assertion verified")
           PY
 
