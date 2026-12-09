@@ -12,7 +12,7 @@ on:
       repair_archive_path:
         description: Repository-relative path to this CI repair ZIP
         required: true
-        default: copyacgn-v1b2_2-sakura-hls-repair-v5.zip
+        default: copyacgn-v1b2_2-sakura-hls-repair-v6.zip
         type: string
 
 permissions:
@@ -49,7 +49,7 @@ jobs:
           repo = Path(os.environ["GITHUB_WORKSPACE"]).resolve()
           runner_temp = Path(os.environ["RUNNER_TEMP"]).resolve()
           expected_base_sha256 = "dab41c544053c4dfcb7aad06a7834a1876d02a8f87a13994238de5db74cd1ed5"
-          expected_repair_sha256 = "ebcc2a2a331da0783c757201c9985459f6d194322ea1aa9d785c7616cc77bda6"
+          expected_repair_sha256 = "996d85e28566e80f0618542e79b4759c3b31f1fdb2e5e2868732217cb57b04ce"
 
           required_base = {
               "README.txt", "apply_v1b2_sakura.py", "docs/V1_B2_2_SAKURA_HLS.md",
@@ -178,10 +178,18 @@ jobs:
           regex_report = json.loads(report_file.read_text(encoding="utf-8"))
           status = regex_report.get("status")
           if status == "migrated":
-              shared_sources = list(Path("shared/src").rglob("*.kt"))
-              merged_sources = "\n".join(path.read_text(encoding="utf-8") for path in shared_sources)
-              if "RegexOption.IGNORE_CASE" not in merged_sources or "RegexOption.DOT_MATCHES_ALL" not in merged_sources:
-                  raise SystemExit("Regex migration report says migrated, but portable RegexOption values are absent")
+              common_sources = []
+              for source_set in ("commonMain", "commonTest"):
+                  common_root = Path("shared/src") / source_set
+                  if common_root.is_dir():
+                      common_sources.extend(common_root.rglob("*.kt"))
+              merged_common_sources = "\n".join(path.read_text(encoding="utf-8") for path in common_sources)
+              if "RegexOption.IGNORE_CASE" not in merged_common_sources:
+                  raise SystemExit("Regex migration report says migrated, but common RegexOption.IGNORE_CASE is absent")
+              js_unsupported_options = ("DOT_MATCHES_ALL", "UNIX_LINES", "COMMENTS", "CANON_EQ", "LITERAL")
+              for option in js_unsupported_options:
+                  if f"RegexOption.{option}" in merged_common_sources:
+                      raise SystemExit(f"Kotlin/JS common source still uses unsupported RegexOption.{option}")
           elif status == "no_matching_regex_literal_found":
               print("WARNING: no executable Regex literal matched the migration scanner; continuing to JS/Wasm tests with diagnostics enabled")
           else:
@@ -269,6 +277,7 @@ jobs:
           rm -f -- "$GITHUB_WORKSPACE/copyacgn-v1b2_2-sakura-hls-repair.zip"
           rm -f -- "$GITHUB_WORKSPACE/copyacgn-v1b2_2-sakura-hls-repair-v3.zip"
           rm -f -- "$GITHUB_WORKSPACE/copyacgn-v1b2_2-sakura-hls-repair-v4.zip"
+          rm -f -- "$GITHUB_WORKSPACE/copyacgn-v1b2_2-sakura-hls-repair-v5.zip"
           git add -A -- \
             "$BASE_ARCHIVE_PATH" \
             "$REPAIR_ARCHIVE_PATH" \
@@ -280,7 +289,8 @@ jobs:
           for old_archive in \
             copyacgn-v1b2_2-sakura-hls-repair.zip \
             copyacgn-v1b2_2-sakura-hls-repair-v3.zip \
-            copyacgn-v1b2_2-sakura-hls-repair-v4.zip; do
+            copyacgn-v1b2_2-sakura-hls-repair-v4.zip \
+            copyacgn-v1b2_2-sakura-hls-repair-v5.zip; do
             if git ls-files --error-unmatch "$old_archive" >/dev/null 2>&1; then
               git add -A -- "$old_archive"
             fi
