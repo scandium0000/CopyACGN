@@ -1,4 +1,4 @@
-name: Apply CopyACGN C2-B.3 Global T2S and Long-Strip Zoom
+name: Apply CopyACGN C2-B.3.1 Global T2S and Stable Long-Strip Zoom
 
 on:
   workflow_dispatch:
@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   apply-and-verify:
-    name: Apply global T2S and long-strip zoom fix, test and commit
+    name: Apply global T2S and stable long-strip zoom fix, test and commit
     runs-on: ubuntu-latest
     timeout-minutes: 65
 
@@ -57,7 +57,7 @@ jobs:
           if repo not in archive.parents or not archive.is_file() or archive.suffix.lower() != ".zip":
               raise SystemExit(f"C2-B.3 update ZIP not found: {raw}")
 
-          expected = "45c4fd9bc8336283ebf7f4f2146f031842649e240709af0154bfeea02c8571d9"
+          expected = "4284bbf2dd0976a5f6b5947d8d6354b1240b5747c8086c6db2a65dbbe7a0f9f1"
           actual = hashlib.sha256(archive.read_bytes()).hexdigest()
           if not hmac.compare_digest(actual, expected):
               raise SystemExit(f"ZIP SHA-256 mismatch: expected {expected}, got {actual}")
