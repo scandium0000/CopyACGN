@@ -1,10 +1,10 @@
-name: Apply CopyACGN C2-B.3.1 Global T2S and Stable Long-Strip Zoom
+name: Apply CopyACGN C2-B.3.2 Global T2S and Stable Long-Strip Zoom
 
 on:
   workflow_dispatch:
     inputs:
       archive_path:
-        description: Repository-relative path to the C2-B.3 update ZIP
+        description: Repository-relative path to the C2-B.3.2 update ZIP
         required: true
         default: copyacgn-c2b3-global-t2s-longstrip-zoom.zip
         type: string
@@ -55,9 +55,9 @@ jobs:
               raise SystemExit("archive_path must be a safe repository-relative path")
           archive = (repo / Path(*rel.parts)).resolve()
           if repo not in archive.parents or not archive.is_file() or archive.suffix.lower() != ".zip":
-              raise SystemExit(f"C2-B.3 update ZIP not found: {raw}")
+              raise SystemExit(f"C2-B.3.2 update ZIP not found: {raw}")
 
-          expected = "4284bbf2dd0976a5f6b5947d8d6354b1240b5747c8086c6db2a65dbbe7a0f9f1"
+          expected = "624db7a13eae6e7931551b3cd4b8beb65ea3e2a1a1706d0d7dd38986a5c80738"
           actual = hashlib.sha256(archive.read_bytes()).hexdigest()
           if not hmac.compare_digest(actual, expected):
               raise SystemExit(f"ZIP SHA-256 mismatch: expected {expected}, got {actual}")
@@ -88,7 +88,7 @@ jobs:
           print(f"Validated {archive.name}; SHA-256={actual}")
           PY
 
-      - name: Apply C2-B.3 source update and verify pinned OpenCC dictionaries
+      - name: Apply C2-B.3.2 source update and verify pinned OpenCC dictionaries
         shell: bash
         run: |
           set -euo pipefail
