@@ -1,27 +1,32 @@
 # SPDX-License-Identifier: Apache-2.0
-name: Apply CopyACGN V1-B.2.2 Sakura customHls and Android HLS
+name: Apply CopyACGN V1-B.2.2 Sakura HLS repair
 
 on:
   workflow_dispatch:
     inputs:
-      archive_path:
-        description: Repository-relative path to the Sakura HLS update ZIP
+      base_archive_path:
+        description: Repository-relative path to the original Sakura HLS update ZIP
         required: true
         default: copyacgn-v1b2_2-sakura-hls.zip
+        type: string
+      repair_archive_path:
+        description: Repository-relative path to this CI repair ZIP
+        required: true
+        default: copyacgn-v1b2_2-sakura-hls-repair.zip
         type: string
 
 permissions:
   contents: write
 
 concurrency:
-  group: copyacgn-v1b2-2-sakura-hls-${{ github.ref }}
+  group: copyacgn-v1b2-2-sakura-hls-repair-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   apply-and-verify:
-    name: Apply Sakura resolver and validate Android HLS playback
+    name: Apply Sakura patch and verify JVM, Playwright, Android and Desktop
     runs-on: ubuntu-latest
-    timeout-minutes: 70
+    timeout-minutes: 90
 
     steps:
       - name: Check out CopyACGN
@@ -29,10 +34,11 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Validate and extract Sakura HLS update archive
+      - name: Validate and extract original patch plus CI repair overlay
         shell: bash
         env:
-          ARCHIVE_PATH: ${{ inputs.archive_path }}
+          BASE_ARCHIVE_PATH: ${{ inputs.base_archive_path }}
+          REPAIR_ARCHIVE_PATH: ${{ inputs.repair_archive_path }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -41,20 +47,12 @@ jobs:
           import hashlib, hmac, json, os, shutil, stat
 
           repo = Path(os.environ["GITHUB_WORKSPACE"]).resolve()
-          raw = os.environ.get("ARCHIVE_PATH", "").strip()
-          rel = PurePosixPath(raw)
-          if not raw or rel.is_absolute() or ".." in raw.split("/") or "\\" in raw:
-              raise SystemExit("archive_path must be a safe repository-relative path")
-          archive = (repo / Path(*rel.parts)).resolve()
-          if repo not in archive.parents or not archive.is_file() or archive.suffix.lower() != ".zip":
-              raise SystemExit(f"Sakura HLS update ZIP not found: {raw}")
+          runner_temp = Path(os.environ["RUNNER_TEMP"]).resolve()
 
-          expected = "dab41c544053c4dfcb7aad06a7834a1876d02a8f87a13994238de5db74cd1ed5"
-          actual = hashlib.sha256(archive.read_bytes()).hexdigest()
-          if not hmac.compare_digest(actual, expected):
-              raise SystemExit(f"ZIP SHA-256 mismatch: expected {expected}, got {actual}")
+          expected_base_sha256 = "dab41c544053c4dfcb7aad06a7834a1876d02a8f87a13994238de5db74cd1ed5"
+          expected_repair_sha256 = "05cb140a5ce666ee1bfefd684156e860552fa7881017fc28c47cff0f5cbc02b7"
 
-          required = {
+          required_base = {
               "README.txt",
               "apply_v1b2_sakura.py",
               "docs/V1_B2_2_SAKURA_HLS.md",
@@ -65,48 +63,103 @@ jobs:
               "src/SakuraCustomHlsParserTest.kt",
               "src/SakuraPlaybackIntegrationTest.kt",
           }
-          destination = Path(os.environ["RUNNER_TEMP"]) / "copyacgn-v1b2-2-sakura-hls"
-          shutil.rmtree(destination, ignore_errors=True)
-          destination.mkdir(parents=True, exist_ok=True)
-          names = set()
-          with ZipFile(archive) as zf:
-              bad = zf.testzip()
-              if bad:
-                  raise SystemExit(f"ZIP integrity check failed: {bad}")
-              if len(zf.infolist()) != len(required):
-                  raise SystemExit("Sakura HLS archive contains an unexpected number of entries")
-              for info in zf.infolist():
-                  name = info.filename
-                  member = PurePosixPath(name)
-                  mode = (info.external_attr >> 16) & 0xFFFF
-                  if member.is_absolute() or ".." in name.split("/") or "\\" in name or stat.S_ISLNK(mode):
-                      raise SystemExit(f"Unsafe ZIP member: {name}")
-                  if info.is_dir() or info.flag_bits & 1 or name in names or name not in required:
-                      raise SystemExit(f"Unexpected ZIP member: {name}")
-                  names.add(name)
-                  target = destination / name
-                  target.parent.mkdir(parents=True, exist_ok=True)
-                  target.write_bytes(zf.read(info))
-          if names != required:
-              raise SystemExit(f"Missing archive members: {sorted(required - names)}")
-          manifest = json.loads((destination / "manifest.json").read_text(encoding="utf-8"))
-          if manifest.get("license") != "Apache-2.0" or "access-control-bypass" not in manifest.get("scope", ""):
-              raise SystemExit("Sakura HLS manifest license/scope validation failed")
-          if set(manifest.get("files", [])) != required:
-              raise SystemExit("Sakura HLS manifest file list does not match the ZIP")
-          print(f"Validated {archive.name}; SHA-256={actual}")
-          PY
-          echo "SAKURA_PATCH_DIR=$RUNNER_TEMP/copyacgn-v1b2-2-sakura-hls" >> "$GITHUB_ENV"
+          required_repair = {
+              "README.txt",
+              "apply_repair.py",
+              "manifest.json",
+              "src/shared-build.gradle.kts",
+          }
 
-      - name: Apply Sakura source updates
+          def resolve_archive(raw: str, label: str) -> Path:
+              raw = raw.strip()
+              rel = PurePosixPath(raw)
+              if not raw or rel.is_absolute() or ".." in raw.split("/") or "\\" in raw:
+                  raise SystemExit(f"{label} must be a safe repository-relative path")
+              archive = (repo / Path(*rel.parts)).resolve()
+              if repo not in archive.parents or not archive.is_file() or archive.suffix.lower() != ".zip":
+                  raise SystemExit(f"{label} ZIP not found: {raw}")
+              return archive
+
+          def extract_checked(archive: Path, destination: Path, required: set[str], label: str) -> dict:
+              shutil.rmtree(destination, ignore_errors=True)
+              destination.mkdir(parents=True, exist_ok=True)
+              names = set()
+              with ZipFile(archive) as zf:
+                  bad = zf.testzip()
+                  if bad:
+                      raise SystemExit(f"{label} ZIP integrity check failed: {bad}")
+                  if len(zf.infolist()) != len(required):
+                      raise SystemExit(f"{label} ZIP contains an unexpected number of entries")
+                  for info in zf.infolist():
+                      name = info.filename
+                      member = PurePosixPath(name)
+                      mode = (info.external_attr >> 16) & 0xFFFF
+                      if member.is_absolute() or ".." in name.split("/") or "\\" in name or stat.S_ISLNK(mode):
+                          raise SystemExit(f"Unsafe {label} ZIP member: {name}")
+                      if info.is_dir() or info.flag_bits & 1 or name in names or name not in required:
+                          raise SystemExit(f"Unexpected {label} ZIP member: {name}")
+                      names.add(name)
+                      target = destination / name
+                      target.parent.mkdir(parents=True, exist_ok=True)
+                      target.write_bytes(zf.read(info))
+              if names != required:
+                  raise SystemExit(f"Missing {label} ZIP members: {sorted(required - names)}")
+              manifest = json.loads((destination / "manifest.json").read_text(encoding="utf-8"))
+              return manifest
+
+          base_archive = resolve_archive(os.environ.get("BASE_ARCHIVE_PATH", ""), "base_archive_path")
+          repair_archive = resolve_archive(os.environ.get("REPAIR_ARCHIVE_PATH", ""), "repair_archive_path")
+
+          base_actual = hashlib.sha256(base_archive.read_bytes()).hexdigest()
+          if not hmac.compare_digest(base_actual, expected_base_sha256):
+              raise SystemExit(f"Base ZIP SHA-256 mismatch: expected {expected_base_sha256}, got {base_actual}")
+          repair_actual = hashlib.sha256(repair_archive.read_bytes()).hexdigest()
+          if not hmac.compare_digest(repair_actual, expected_repair_sha256):
+              raise SystemExit(f"Repair ZIP SHA-256 mismatch: expected {expected_repair_sha256}, got {repair_actual}")
+
+          base_dir = runner_temp / "copyacgn-v1b2-2-sakura-hls-base"
+          repair_dir = runner_temp / "copyacgn-v1b2-2-sakura-hls-repair"
+          base_manifest = extract_checked(base_archive, base_dir, required_base, "Base Sakura")
+          repair_manifest = extract_checked(repair_archive, repair_dir, required_repair, "Repair")
+
+          if base_manifest.get("license") != "Apache-2.0" or "access-control-bypass" not in base_manifest.get("scope", ""):
+              raise SystemExit("Base Sakura HLS manifest license/scope validation failed")
+          if set(base_manifest.get("files", [])) != required_base:
+              raise SystemExit("Base Sakura HLS manifest file list does not match the ZIP")
+
+          expected_repair_files = required_repair - {"manifest.json"}
+          if repair_manifest.get("license") != "Apache-2.0":
+              raise SystemExit("Repair manifest license validation failed")
+          if "no-access-control-bypass" not in repair_manifest.get("scope", ""):
+              raise SystemExit("Repair manifest safety-scope validation failed")
+          if set(repair_manifest.get("files", [])) != expected_repair_files:
+              raise SystemExit("Repair manifest file list does not match the ZIP")
+          for relative, expected in repair_manifest.get("sha256", {}).items():
+              file_path = repair_dir / relative
+              actual = hashlib.sha256(file_path.read_bytes()).hexdigest()
+              if not hmac.compare_digest(actual, expected):
+                  raise SystemExit(f"Repair file SHA-256 mismatch: {relative}")
+
+          print(f"Validated base ZIP: {base_archive.name}; SHA-256={base_actual}")
+          print(f"Validated repair ZIP: {repair_archive.name}; SHA-256={repair_actual}")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+              env.write(f"SAKURA_BASE_DIR={base_dir}\n")
+              env.write(f"SAKURA_REPAIR_DIR={repair_dir}\n")
+          PY
+
+      - name: Apply Sakura source updates and focused CI repair
         shell: bash
         run: |
           set -euo pipefail
-          python3 "$SAKURA_PATCH_DIR/apply_v1b2_sakura.py"
-          python3 -m py_compile "$SAKURA_PATCH_DIR/apply_v1b2_sakura.py"
+          python3 "$SAKURA_BASE_DIR/apply_v1b2_sakura.py"
+          python3 -m py_compile "$SAKURA_BASE_DIR/apply_v1b2_sakura.py"
+          python3 "$SAKURA_REPAIR_DIR/apply_repair.py" \
+            --repo "$GITHUB_WORKSPACE" \
+            --replacement-build-file "$SAKURA_REPAIR_DIR/src/shared-build.gradle.kts"
+          python3 -m py_compile "$SAKURA_REPAIR_DIR/apply_repair.py"
           git diff --check
 
-      - name: Verify Apache-2.0 and Media3 HLS integration boundaries
+      - name: Verify Apache-2.0, public HLS boundaries and Playwright test setup
         shell: bash
         run: |
           set -euo pipefail
@@ -120,14 +173,25 @@ jobs:
           media3_hls = catalog.get("libraries", {}).get("media3-exoplayer-hls", {})
           if media3_hls.get("module") != "androidx.media3:media3-exoplayer-hls":
               raise SystemExit("The official AndroidX Media3 HLS module is missing")
-          parser = Path("shared/src/commonMain/kotlin/com/copyacgn/data/provider/anime/DirectMediaSourceParser.kt").read_text(encoding="utf-8")
+
+          resolver = Path("shared/src/commonMain/kotlin/com/copyacgn/data/provider/anime/DirectMediaSourceParser.kt").read_text(encoding="utf-8")
           for marker in ("customHls", "video source[src]", "iframe[src]", "https://", "m4s"):
-              if marker not in parser:
+              if marker not in resolver:
                   raise SystemExit(f"Sakura public-media guard missing: {marker}")
           forbidden = ("base64", "decrypt(", "eval(", "document.cookie")
-          if any(token in parser.lower() for token in forbidden):
+          if any(token in resolver.lower() for token in forbidden):
               raise SystemExit("Resolver must not decode opaque tokens or execute player code")
-          print("Apache-2.0 and public customHls/HLS scope verified")
+
+          build_file = Path("shared/build.gradle.kts").read_text(encoding="utf-8")
+          if "ExperimentalJsTestDsl" not in build_file or build_file.count("chromium()") != 2:
+              raise SystemExit("JS and Wasm browser targets are not both configured for Playwright Chromium")
+          if "useKarma" in build_file or "kotlin-test-karma-runner" in build_file:
+              raise SystemExit("Legacy Karma runner configuration must not remain in the shared build")
+
+          test_file = Path("shared/src/commonTest/kotlin/com/copyacgn/data/provider/SakuraPlaybackIntegrationTest.kt").read_text(encoding="utf-8")
+          if "/v/71106-2-4/\"" not in test_file:
+              raise SystemExit("Sakura integration test still expects the URL without its normalized trailing slash")
+          print("Apache-2.0, public-media boundaries, Playwright setup and Sakura URL assertion verified")
           PY
 
       - name: Set up JDK 21
@@ -144,7 +208,10 @@ jobs:
         run: |
           set -euo pipefail
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
-          if [ -z "$SDK_ROOT" ]; then echo "Android SDK environment is missing"; exit 1; fi
+          if [ -z "$SDK_ROOT" ]; then
+            echo "Android SDK environment is missing"
+            exit 1
+          fi
           SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
           LICENSE_INPUT="$(printf 'y\n%.0s' {1..30})"
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses <<< "$LICENSE_INPUT"
@@ -172,13 +239,17 @@ jobs:
       - name: Commit and push verified Sakura HLS changes
         shell: bash
         env:
-          ARCHIVE_PATH: ${{ inputs.archive_path }}
+          BASE_ARCHIVE_PATH: ${{ inputs.base_archive_path }}
+          REPAIR_ARCHIVE_PATH: ${{ inputs.repair_archive_path }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          rm -- "$GITHUB_WORKSPACE/$ARCHIVE_PATH"
+          rm -- "$GITHUB_WORKSPACE/$BASE_ARCHIVE_PATH"
+          rm -- "$GITHUB_WORKSPACE/$REPAIR_ARCHIVE_PATH"
           git add -A -- \
+            "$BASE_ARCHIVE_PATH" \
+            "$REPAIR_ARCHIVE_PATH" \
             docs/V1_B2_2_SAKURA_HLS.md \
             shared/src/commonMain/kotlin/com/copyacgn/domain/model/ContentStructure.kt \
             shared/src/commonMain/kotlin/com/copyacgn/domain/model/PlaybackModels.kt \
@@ -193,15 +264,19 @@ jobs:
             shared/src/commonTest/kotlin/com/copyacgn/data/provider/anime/SakuraCustomHlsParserTest.kt \
             shared/src/commonTest/kotlin/com/copyacgn/data/provider/SakuraPlaybackIntegrationTest.kt \
             shared/src/commonTest/kotlin/com/copyacgn/data/cloud/ExternalPlayerHtmlNetworkTest.kt \
+            shared/build.gradle.kts \
             gradle/libs.versions.toml \
             androidApp/build.gradle.kts \
             androidApp/src/main/AndroidManifest.xml \
             androidApp/src/main/kotlin/com/copyacgn/MainActivity.kt \
             androidApp/src/main/kotlin/com/copyacgn/media/online/AnimeOnlinePlaybackActivity.kt
           git diff --cached --check
-          if git diff --cached --quiet; then echo "No Sakura HLS changes were staged"; exit 1; fi
+          if git diff --cached --quiet; then
+            echo "No Sakura HLS changes were staged"
+            exit 1
+          fi
           git diff --cached --stat
-          git commit -m "feat(anime): add Sakura customHls and Media3 HLS playback"
+          git commit -m "fix(anime): stabilize Sakura HLS CI verification"
           git push origin "HEAD:${GITHUB_REF_NAME}"
 
       - name: Collect diagnostics
@@ -224,7 +299,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: CopyACGN-Sakura-V1B2-2-diagnostics
+          name: CopyACGN-Sakura-V1B2-2-repair-diagnostics
           path: |
             ci-artifacts/**
             shared/build/reports/**
@@ -236,7 +311,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: CopyACGN-Android-debug-Sakura-V1B2-2
+          name: CopyACGN-Android-debug-Sakura-V1B2-2-repair
           path: androidApp/build/outputs/apk/debug/*.apk
           if-no-files-found: warn
           retention-days: 14
