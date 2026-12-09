@@ -5,6 +5,7 @@ import com.copyacgn.domain.model.ContentStructure
 import com.copyacgn.domain.model.ContentType
 import com.copyacgn.domain.model.Episode
 import com.copyacgn.domain.model.EpisodeId
+import com.copyacgn.domain.model.PlaybackSource
 import com.copyacgn.domain.model.EpisodeLine
 import com.copyacgn.domain.model.SeasonId
 import com.copyacgn.domain.model.WorkDetail
@@ -12,6 +13,7 @@ import com.copyacgn.domain.model.WorkStatus
 import com.copyacgn.domain.model.WorkSummary
 import com.copyacgn.domain.provider.Page
 import com.copyacgn.domain.provider.ProviderException
+import com.copyacgn.data.provider.anime.DirectMediaSourceParser
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -113,6 +115,42 @@ internal object AgeJsonParser {
             tags = tags.distinct().take(64),
             status = mapStatus(video.string("status")),
             structure = ContentStructure.Anime(seasons = seasons, episodes = episodes),
+        )
+    }
+
+    fun parsePlayback(
+        raw: String,
+        expectedWorkId: String,
+        lineNumber: Int,
+        episodeNumber: Int,
+    ): PlaybackSource = parseRoot(raw) { root ->
+        val video = root.obj("video") ?: invalid("AGE 播放响应缺少 video。")
+        val actualId = video.string("id") ?: invalid("AGE 播放响应缺少作品 ID。")
+        if (actualId != expectedWorkId) invalid("AGE 播放响应的作品 ID 与请求不匹配。")
+        if (lineNumber !in 1..64 || episodeNumber !in 1..MAX_EPISODES) {
+            invalid("AGE 播放线路或集数索引超出当前上限。")
+        }
+
+        val playlists = video.obj("playlists") ?: invalid("AGE 播放响应没有可用播放列表。")
+        val line = playlists.entries.toList().getOrNull(lineNumber - 1)?.value as? JsonArray
+            ?: invalid("AGE 对应播放线路不存在。")
+        val validPairs = line.mapNotNull { it as? JsonArray }
+            .filter { pair -> pair.firstOrNull()?.asString()?.isNotBlank() == true }
+        val pair = validPairs.getOrNull(episodeNumber - 1)
+            ?: invalid("AGE 对应分集不存在。")
+        val rawUri = pair.getOrNull(1)?.asString()?.trim().orEmpty()
+        if (!rawUri.startsWith("https://", ignoreCase = true)) {
+            throw ProviderException(
+                ProviderException.Reason.UNSUPPORTED_CAPABILITY,
+                "AGE 当前线路没有公开提供可直接访问的 HTTPS 媒体地址；不会解码不透明播放标识。",
+                allowEndpointFailover = false,
+            )
+        }
+        DirectMediaSourceParser.fromDirectUri(
+            rawUri = rawUri,
+            baseUrl = AgeProvider.MOBILE_SITE_ORIGIN,
+            referer = AgeProvider.MOBILE_SITE_ORIGIN + "/",
+            displayName = "AGE 公开播放线路 $lineNumber",
         )
     }
 

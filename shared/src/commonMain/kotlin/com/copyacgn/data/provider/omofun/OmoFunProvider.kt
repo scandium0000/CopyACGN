@@ -5,7 +5,11 @@ import com.copyacgn.data.cloud.CloudEndpoint
 import com.copyacgn.data.cloud.CloudNetwork
 import com.copyacgn.data.cloud.NodeHealthTracker
 import com.copyacgn.data.provider.BuiltInAnimeProvider
+import com.copyacgn.data.provider.anime.DirectMediaSourceParser
+import com.copyacgn.data.provider.anime.requireEpisodeIdentity
 import com.copyacgn.domain.model.ContentId
+import com.copyacgn.domain.model.PlaybackRequest
+import com.copyacgn.domain.model.PlaybackSource
 import com.copyacgn.domain.model.ContentStructure
 import com.copyacgn.domain.model.ContentType
 import com.copyacgn.domain.model.ProviderId
@@ -16,6 +20,7 @@ import com.copyacgn.domain.provider.PageRequest
 import com.copyacgn.domain.provider.ProviderCapability
 import com.copyacgn.domain.provider.ProviderDescriptor
 import com.copyacgn.domain.provider.ProviderException
+import com.copyacgn.domain.provider.PlaybackProvider
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
 import kotlinx.coroutines.delay
@@ -24,12 +29,12 @@ import kotlinx.coroutines.sync.withLock
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
 
-/** OmoFun MacCMS-style HTML metadata adapter. Episode links are never opened or resolved. */
+/** OmoFun MacCMS metadata adapter with conservative direct-HTML5 media resolution. */
 @OptIn(ExperimentalTime::class)
 class OmoFunProvider(
     private val client: HttpClient = createDefaultClient(),
     private val clock: () -> Long = { Clock.System.now().toEpochMilliseconds() },
-) : BuiltInAnimeProvider {
+) : BuiltInAnimeProvider, PlaybackProvider {
     private val channel = CloudChannel(
         id = "omofun-public-html",
         endpoints = listOf(CloudEndpoint(SITE_ORIGIN)),
@@ -50,6 +55,7 @@ class OmoFunProvider(
             ProviderCapability.SEARCH,
             ProviderCapability.WORK_DETAIL,
             ProviderCapability.CONTENT_STRUCTURE,
+            ProviderCapability.PLAYBACK,
         ),
         supportedTypes = setOf(ContentType.ANIME),
     )
@@ -80,6 +86,21 @@ class OmoFunProvider(
     }
 
     override suspend fun contentStructure(contentId: ContentId): ContentStructure = workDetail(contentId).structure
+
+    override suspend fun resolvePlayback(request: PlaybackRequest): PlaybackSource {
+        val workId = parseContentId(request.contentId)
+        val identity = request.requireEpisodeIdentity(PROVIDER_ID.value, workId)
+        val path = "/vod/play/$workId/${identity.lineNumber}/${identity.episodeNumber}.html"
+        val pageUrl = "$SITE_ORIGIN$path"
+        return getHtml(path) { html ->
+            DirectMediaSourceParser.parseHtml(
+                html = html,
+                baseUrl = pageUrl,
+                referer = pageUrl,
+                displayName = "OmoFun 公开播放源",
+            )
+        }
+    }
 
     override fun close() = client.close()
 

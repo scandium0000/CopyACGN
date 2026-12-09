@@ -48,7 +48,7 @@ class YinghuaProviderTest {
         val provider = YinghuaProvider(HttpClient(engine)) { now += 1_000L; now }
 
         assertEquals(setOf(ContentType.ANIME), provider.descriptor.supportedTypes)
-        assertFalse(ProviderCapability.PLAYBACK in provider.descriptor.capabilities)
+        assertTrue(ProviderCapability.PLAYBACK in provider.descriptor.capabilities)
         val catalog = provider.catalog(PageRequest(limit = 2))
         assertEquals(listOf("yinghua:anime:71106", "yinghua:anime:64368"), catalog.items.map { it.id.value })
         assertNull(catalog.nextCursor)

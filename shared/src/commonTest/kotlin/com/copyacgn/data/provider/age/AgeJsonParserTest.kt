@@ -53,6 +53,30 @@ class AgeJsonParserTest {
     }
 
     @Test
+    fun playbackResolutionSelectsTheRequestedPublicDirectPlaylistUrl() {
+        val source = AgeJsonParser.parsePlayback(
+            """{"video":{"id":20260286,"name":"AGE","playlists":{"bfzym3u8":[["第01集","https://cdn.example/one.m3u8"],["第02集","https://cdn.example/two.m3u8"]],"ffm3u8":[["第1集","https://cdn.example/alternate.mpd"]]}}}""",
+            expectedWorkId = "20260286",
+            lineNumber = 2,
+            episodeNumber = 1,
+        )
+        assertEquals("https://cdn.example/alternate.mpd", source.uri)
+        assertEquals(com.copyacgn.domain.model.PlaybackProtocol.DASH, source.protocol)
+    }
+
+    @Test
+    fun playbackResolutionRejectsOpaquePlaylistTokens() {
+        assertFailsWith<ProviderException> {
+            AgeJsonParser.parsePlayback(
+                """{"video":{"id":20260286,"playlists":{"bfzym3u8":[["第01集","opaque_age_token"]]}}}""",
+                expectedWorkId = "20260286",
+                lineNumber = 1,
+                episodeNumber = 1,
+            )
+        }
+    }
+
+    @Test
     fun invalidEnvelopeAndMismatchedDetailIdAreRejected() {
         assertFailsWith<ProviderException> {
             AgeJsonParser.parseCatalog("<html>blocked</html>", pageSize = 24, pageNumber = 1)

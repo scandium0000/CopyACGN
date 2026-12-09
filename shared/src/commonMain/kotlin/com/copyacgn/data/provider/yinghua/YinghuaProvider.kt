@@ -3,7 +3,11 @@ package com.copyacgn.data.provider.yinghua
 import com.copyacgn.data.cloud.CloudNetwork
 import com.copyacgn.data.cloud.NodeHealthTracker
 import com.copyacgn.data.provider.BuiltInAnimeProvider
+import com.copyacgn.data.provider.anime.DirectMediaSourceParser
+import com.copyacgn.data.provider.anime.requireEpisodeIdentity
 import com.copyacgn.domain.model.ContentId
+import com.copyacgn.domain.model.PlaybackRequest
+import com.copyacgn.domain.model.PlaybackSource
 import com.copyacgn.domain.model.ContentStructure
 import com.copyacgn.domain.model.ContentType
 import com.copyacgn.domain.model.ProviderId
@@ -14,6 +18,7 @@ import com.copyacgn.domain.provider.PageRequest
 import com.copyacgn.domain.provider.ProviderCapability
 import com.copyacgn.domain.provider.ProviderDescriptor
 import com.copyacgn.domain.provider.ProviderException
+import com.copyacgn.domain.provider.PlaybackProvider
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
 import kotlinx.coroutines.delay
@@ -23,9 +28,10 @@ import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
 
 /**
- * Sakura-layout public HTML metadata provider.
- * It reads catalog cards, work descriptions and episode labels only. It does not
- * follow episode links, inspect player scripts, extract media URLs, send cookies,
+ * Sakura-layout public HTML catalog adapter and direct-media resolver.
+ * Catalog/detail parsing reads metadata only. resolvePlayback follows the selected
+ * episode page and accepts only explicitly declared public HTML5 video/source URLs.
+ * It does not inspect player scripts, recurse into iframe embeds, send cookies,
  * or bypass access controls.
  *
  * Production wiring uses this adapter only for Yinghua. A source whose public
@@ -43,7 +49,7 @@ class SakuraCompatibleAnimeProvider private constructor(
     config: AnimeSourceConfig,
     private val client: HttpClient,
     private val clock: () -> Long,
-) : BuiltInAnimeProvider {
+) : BuiltInAnimeProvider, PlaybackProvider {
     private val sourceId = config.sourceId
     private val sourceName = config.sourceName
     private val baseUrl = config.baseUrl
@@ -80,6 +86,7 @@ class SakuraCompatibleAnimeProvider private constructor(
             ProviderCapability.SEARCH,
             ProviderCapability.WORK_DETAIL,
             ProviderCapability.CONTENT_STRUCTURE,
+            ProviderCapability.PLAYBACK,
         ),
         supportedTypes = setOf(ContentType.ANIME),
     )
@@ -130,6 +137,23 @@ class SakuraCompatibleAnimeProvider private constructor(
     }
 
     override suspend fun contentStructure(contentId: ContentId): ContentStructure = workDetail(contentId).structure
+
+    override suspend fun resolvePlayback(request: PlaybackRequest): PlaybackSource {
+        val workId = parseContentId(request.contentId)
+        val identity = request.requireEpisodeIdentity(sourceId, workId)
+        // Ktor normalizes this route's encodedPath without a trailing slash.
+        // Keep the HTML base URL identical to the actual request URL so relative media URLs resolve correctly.
+        val path = "/v/$workId-${identity.lineNumber}-${identity.episodeNumber}"
+        val pageUrl = baseUrl.trimEnd('/') + path
+        return get(path) { html ->
+            DirectMediaSourceParser.parseHtml(
+                html = html,
+                baseUrl = pageUrl,
+                referer = pageUrl,
+                displayName = "$sourceName 公开播放源",
+            )
+        }
+    }
 
     override fun close() = client.close()
 

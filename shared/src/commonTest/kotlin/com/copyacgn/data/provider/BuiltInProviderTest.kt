@@ -125,7 +125,7 @@ class BuiltInProviderTest {
         val animeRequests = mutableListOf<String>()
         val provider = provider(copyRequests, animeRequests)
         assertEquals(ContentType.entries.toSet(), provider.descriptor.supportedTypes)
-        assertFalse(ProviderCapability.PLAYBACK in provider.descriptor.capabilities)
+        assertTrue(ProviderCapability.PLAYBACK in provider.descriptor.capabilities)
         assertFailsWith<ProviderException> { provider.catalog(PageRequest(cursor = "broken")) }
         assertFailsWith<ProviderException> { provider.search("柯南", PageRequest(cursor = "copy:0", type = ContentType.ANIME)) }
         assertTrue(copyRequests.isEmpty())

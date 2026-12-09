@@ -47,7 +47,7 @@ class SakuraCompatibleAnimeProviderTest {
             val detail = provider.workDetail(ContentId("age:anime:71106"))
 
             assertEquals("age", provider.descriptor.id.value)
-            assertEquals(false, ProviderCapability.PLAYBACK in provider.descriptor.capabilities)
+            assertEquals(true, ProviderCapability.PLAYBACK in provider.descriptor.capabilities)
             assertEquals("age:anime:71106", catalog.items.first().id.value)
             assertEquals("age:anime:64368", search.items.single().id.value)
             assertEquals("age:anime:71106", detail.summary.id.value)

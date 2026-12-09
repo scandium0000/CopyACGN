@@ -29,6 +29,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -49,6 +51,10 @@ import com.copyacgn.data.repository.SettingsProgressRepository
 import com.copyacgn.data.repository.SettingsReaderPreferencesRepository
 import com.copyacgn.domain.model.ContentId
 import com.copyacgn.domain.model.ContentType
+import com.copyacgn.domain.model.EpisodeId
+import com.copyacgn.domain.model.PlaybackRequest
+import com.copyacgn.domain.model.PlaybackSource
+import com.copyacgn.domain.model.SeasonId
 import com.copyacgn.domain.model.ProviderId
 import com.copyacgn.ui.components.ErrorBanner
 import com.copyacgn.ui.components.LoadingState
@@ -83,6 +89,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
 import kotlinx.serialization.Serializable
 import com.russhwolf.settings.Settings
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
@@ -343,6 +350,38 @@ fun App(onOpenLocalVideos: (() -> Unit)? = null) {
                 }
                 composable<AnimePlaybackRoute> { entry ->
                     val route = entry.toRoute<AnimePlaybackRoute>()
+                    val playbackRequest = remember(route.contentId, route.episodeId, route.lineId) {
+                        PlaybackRequest(
+                            contentId = ContentId(route.contentId),
+                            episodeId = EpisodeId(route.episodeId),
+                            lineId = SeasonId(route.lineId),
+                        )
+                    }
+                    var playbackSource by remember(playbackRequest) { mutableStateOf<PlaybackSource?>(null) }
+                    var isResolvingPlayback by remember(playbackRequest) { mutableStateOf(false) }
+                    var playbackError by remember(playbackRequest) { mutableStateOf<String?>(null) }
+                    var playbackRetry by remember(playbackRequest) { mutableStateOf(0) }
+
+                    LaunchedEffect(playbackRequest, state.currentProviderId, playbackRetry) {
+                        playbackSource = null
+                        playbackError = null
+                        if (state.currentProviderId != BuiltInProvider.PROVIDER_ID) {
+                            isResolvingPlayback = false
+                            playbackError = "当前选择的数据源没有接入 CopyACGN 的番剧播放解析器。"
+                        } else {
+                            isResolvingPlayback = true
+                            try {
+                                playbackSource = builtInProvider.resolvePlayback(playbackRequest)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (failure: Throwable) {
+                                playbackError = failure.message ?: "播放源解析失败，请稍后重试。"
+                            } finally {
+                                isResolvingPlayback = false
+                            }
+                        }
+                    }
+
                     AnimePlaybackScreen(
                         contentId = route.contentId,
                         episodeId = route.episodeId,
@@ -350,6 +389,10 @@ fun App(onOpenLocalVideos: (() -> Unit)? = null) {
                         workTitle = route.workTitle,
                         episodeTitle = route.episodeTitle,
                         lineTitle = route.lineTitle,
+                        playbackSource = playbackSource,
+                        isResolving = isResolvingPlayback,
+                        resolutionError = playbackError,
+                        onRetry = { playbackRetry++ },
                         onBack = { navController.popBackStack() },
                     )
                 }

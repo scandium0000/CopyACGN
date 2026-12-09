@@ -12,7 +12,7 @@
 
 ## Explicit non-goals
 
-- No source-site playback URL extraction is implemented in this milestone.
+- V1-B.2 adds direct-public-URL resolution for source-declared HTML5 media and AGE direct playlist URLs; opaque player data remains unsupported.
 - No AGE token decoding, encryption circumvention, login/session bypass, DRM bypass, or access-control bypass is implemented.
 - No network playback is claimed. The destination is intentionally an integration placeholder until source adapters are verified in V1-B.2.
 - No FFmpeg, VLC/libVLC, mpv, or LGPL/GPL decoder is introduced.

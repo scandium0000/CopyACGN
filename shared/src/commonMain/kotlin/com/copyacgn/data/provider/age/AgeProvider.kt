@@ -5,7 +5,10 @@ import com.copyacgn.data.cloud.CloudEndpoint
 import com.copyacgn.data.cloud.CloudNetwork
 import com.copyacgn.data.cloud.NodeHealthTracker
 import com.copyacgn.data.provider.BuiltInAnimeProvider
+import com.copyacgn.data.provider.anime.requireEpisodeIdentity
 import com.copyacgn.domain.model.ContentId
+import com.copyacgn.domain.model.PlaybackRequest
+import com.copyacgn.domain.model.PlaybackSource
 import com.copyacgn.domain.model.ContentStructure
 import com.copyacgn.domain.model.ContentType
 import com.copyacgn.domain.model.ProviderId
@@ -16,6 +19,7 @@ import com.copyacgn.domain.provider.PageRequest
 import com.copyacgn.domain.provider.ProviderCapability
 import com.copyacgn.domain.provider.ProviderDescriptor
 import com.copyacgn.domain.provider.ProviderException
+import com.copyacgn.domain.provider.PlaybackProvider
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
 import kotlinx.coroutines.sync.Mutex
@@ -23,12 +27,12 @@ import kotlinx.coroutines.sync.withLock
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
 
-/** AGE's mobile site is a Vue shell; catalogue metadata is served by its public JSON API. */
+/** AGE public JSON catalog adapter with a direct-HTTPS playlist resolver; opaque player tokens are rejected. */
 @OptIn(ExperimentalTime::class)
 class AgeProvider(
     private val client: HttpClient = createDefaultClient(),
     private val clock: () -> Long = { Clock.System.now().toEpochMilliseconds() },
-) : BuiltInAnimeProvider {
+) : BuiltInAnimeProvider, PlaybackProvider {
     private val channel = CloudChannel(
         id = "age-public-json",
         endpoints = listOf(CloudEndpoint(API_ORIGIN)),
@@ -46,6 +50,7 @@ class AgeProvider(
             ProviderCapability.SEARCH,
             ProviderCapability.WORK_DETAIL,
             ProviderCapability.CONTENT_STRUCTURE,
+            ProviderCapability.PLAYBACK,
         ),
         supportedTypes = setOf(ContentType.ANIME),
     )
@@ -74,6 +79,14 @@ class AgeProvider(
     }
 
     override suspend fun contentStructure(contentId: ContentId): ContentStructure = workDetail(contentId).structure
+
+    override suspend fun resolvePlayback(request: PlaybackRequest): PlaybackSource {
+        val workId = parseContentId(request.contentId)
+        val identity = request.requireEpisodeIdentity(PROVIDER_ID.value, workId)
+        return requestJson("/v2/detail/$workId") {
+            AgeJsonParser.parsePlayback(it, workId, identity.lineNumber, identity.episodeNumber)
+        }
+    }
 
     override fun close() = client.close()
 

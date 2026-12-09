@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -30,11 +31,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.copyacgn.domain.model.ContentId
 import com.copyacgn.domain.model.EpisodeId
+import com.copyacgn.domain.model.PlaybackProtocol
 import com.copyacgn.domain.model.PlaybackRequest
+import com.copyacgn.domain.model.PlaybackSource
 import com.copyacgn.domain.model.SeasonId
 import com.copyacgn.ui.reader.displaySourceText
 
-/** V1-B.1 selection destination; actual source resolution is added by V1-B.2. */
+/** V1-B.2 resolves only source-declared direct media URLs; V1-B.3 attaches Media3. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AnimePlaybackScreen(
@@ -44,6 +47,10 @@ fun AnimePlaybackScreen(
     workTitle: String,
     episodeTitle: String,
     lineTitle: String,
+    playbackSource: PlaybackSource?,
+    isResolving: Boolean,
+    resolutionError: String?,
+    onRetry: () -> Unit,
     onBack: () -> Unit,
 ) {
     val request = remember(contentId, episodeId, lineId) {
@@ -114,19 +121,54 @@ fun AnimePlaybackScreen(
                     modifier = Modifier.fillMaxWidth().padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text("播放请求已建立", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        "作品、分集和播放线路已绑定。下一阶段将为已验证的数据源接入播放地址解析；当前不会生成或猜测播放地址。",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        "请求标识：${request.episodeId.value}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.outline,
-                    )
+                    when {
+                        isResolving -> {
+                            Text("正在解析播放资源", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "正在读取该分集页面明确声明的媒体地址。",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        resolutionError != null -> {
+                            Text("暂时无法解析播放源", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                resolutionError,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Button(onClick = onRetry) { Text("重试解析") }
+                        }
+                        playbackSource != null -> {
+                            Text("已找到公开媒体资源", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "线路：${displaySourceText(playbackSource.displayName)}",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Text(
+                                "格式：${playbackSource.protocol.displayName()}",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Text(
+                                "播放地址已保存在当前播放会话中。下一阶段接入 Media3 网络播放器。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        else -> {
+                            Text("等待播放解析", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text("请求标识：${request.episodeId.value}", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
                 }
             }
         }
     }
+}
+
+private fun PlaybackProtocol.displayName(): String = when (this) {
+    PlaybackProtocol.HLS -> "HLS"
+    PlaybackProtocol.DASH -> "DASH"
+    PlaybackProtocol.PROGRESSIVE -> "渐进式媒体"
+    PlaybackProtocol.UNKNOWN -> "未知"
 }

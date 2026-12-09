@@ -37,19 +37,19 @@ object AnimeSourceCatalog {
             id = YINGHUA_ID,
             displayName = "樱花动漫",
             endpointLabel = "yinghuadongman.org.cn",
-            description = "独立 HTML 目录解析器；读取作品信息和分集名称，不提取播放地址。",
+            description = "独立 HTML 目录与播放页解析器；媒体地址仅接受页面明确声明的 HTTPS video/source。",
         ),
         AnimeSourceOption(
             id = AGE_ID,
             displayName = "AGE 动漫",
             endpointLabel = "m.agedm.io · api.agedm.io",
-            description = "移动站前端 + 独立 JSON API 适配器；读取目录、搜索、详情和分集名称。",
+            description = "移动站前端 + 独立 JSON API；读取目录、搜索、详情与分集，并支持直接 HTTPS 播放字段。",
         ),
         AnimeSourceOption(
             id = OMOFUN_ID,
             displayName = "OmoFun",
             endpointLabel = "omofun.in",
-            description = "独立 MacCMS 风格 HTML 解析器；读取作品信息和分集名称，不提取播放地址。",
+            description = "独立 MacCMS HTML 解析器；媒体地址仅接受播放页明确声明的 HTTPS video/source。",
         ),
         AnimeSourceOption(
             id = BANGUMI_ID,
