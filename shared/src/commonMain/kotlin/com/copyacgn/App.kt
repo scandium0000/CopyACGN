@@ -58,6 +58,7 @@ import com.copyacgn.ui.screens.CategoryScreen
 import com.copyacgn.ui.screens.CollectionContent
 import com.copyacgn.ui.screens.DataSourceManagementScreen
 import com.copyacgn.ui.screens.DetailScreen
+import com.copyacgn.ui.screens.AnimePlaybackScreen
 import com.copyacgn.ui.screens.HomeMoreScreen
 import com.copyacgn.ui.screens.HomeScreen
 import com.copyacgn.ui.screens.LibraryScreen
@@ -94,6 +95,14 @@ import kotlin.time.ExperimentalTime
 @Serializable data object ProfileRoute
 @Serializable data object SearchRoute
 @Serializable data class DetailRoute(val contentId: String)
+@Serializable data class AnimePlaybackRoute(
+    val contentId: String,
+    val episodeId: String,
+    val lineId: String,
+    val workTitle: String,
+    val episodeTitle: String,
+    val lineTitle: String,
+)
 @Serializable data class ReaderRoute(
     val contentId: String,
     val contentType: String,
@@ -302,6 +311,21 @@ fun App(onOpenLocalVideos: (() -> Unit)? = null) {
                         onBack = { navController.popBackStack() },
                         onToggleLibrary = controller::toggleCurrentLibraryEntry,
                         onRetry = { controller.openWork(contentId) },
+                        onOpenEpisode = { selectedContentId, episode, line ->
+                            val work = state.detail?.summary
+                            if (work != null) {
+                                navController.navigate(
+                                    AnimePlaybackRoute(
+                                        contentId = selectedContentId.value,
+                                        episodeId = episode.id.value,
+                                        lineId = line.id.value,
+                                        workTitle = work.title,
+                                        episodeTitle = episode.title,
+                                        lineTitle = line.title,
+                                    ),
+                                )
+                            }
+                        },
                         onOpenReading = { type, sectionId ->
                             val work = state.detail?.summary
                             if (work != null) {
@@ -315,6 +339,18 @@ fun App(onOpenLocalVideos: (() -> Unit)? = null) {
                                 )
                             }
                         },
+                    )
+                }
+                composable<AnimePlaybackRoute> { entry ->
+                    val route = entry.toRoute<AnimePlaybackRoute>()
+                    AnimePlaybackScreen(
+                        contentId = route.contentId,
+                        episodeId = route.episodeId,
+                        lineId = route.lineId,
+                        workTitle = route.workTitle,
+                        episodeTitle = route.episodeTitle,
+                        lineTitle = route.lineTitle,
+                        onBack = { navController.popBackStack() },
                     )
                 }
                 composable<ReaderRoute> { entry ->

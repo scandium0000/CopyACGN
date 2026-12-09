@@ -48,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.copyacgn.domain.model.Chapter
+import com.copyacgn.domain.model.ContentId
 import com.copyacgn.domain.model.ContentStructure
 import com.copyacgn.domain.model.ContentType
 import com.copyacgn.domain.model.Episode
@@ -71,6 +72,7 @@ fun DetailScreen(
     onToggleLibrary: () -> Unit,
     onRetry: () -> Unit,
     onOpenReading: (ContentType, String) -> Unit,
+    onOpenEpisode: (ContentId, Episode, EpisodeLine) -> Unit,
 ) {
     val detail = state.detail
     Scaffold(
@@ -99,6 +101,7 @@ fun DetailScreen(
                 state = state,
                 onToggleLibrary = onToggleLibrary,
                 onOpenReading = onOpenReading,
+                onOpenEpisode = onOpenEpisode,
                 modifier = Modifier.padding(padding),
             )
         }
@@ -111,6 +114,7 @@ private fun DetailContent(
     state: AppUiState,
     onToggleLibrary: () -> Unit,
     onOpenReading: (ContentType, String) -> Unit,
+    onOpenEpisode: (ContentId, Episode, EpisodeLine) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val work = detail.summary
@@ -336,7 +340,9 @@ private fun DetailContent(
                     count = (lineEpisodes.size + gridColumns - 1) / gridColumns,
                     key = { rowIndex -> "episode-row:${line.id.value}:$rowIndex" },
                 ) { rowIndex ->
-                    EpisodeGridRow(lineEpisodes, rowIndex, gridColumns)
+                    EpisodeGridRow(lineEpisodes, rowIndex, gridColumns) { episode ->
+                        onOpenEpisode(work.id, episode, line)
+                    }
                 }
             }
         } else {
@@ -359,7 +365,7 @@ private fun DetailContent(
         item {
             Text(
                 text = if (detail.structure is ContentStructure.Anime) {
-                    "当前展示动漫目录与剧集结构。播放源需要独立 Provider、内容权利审查和播放能力验证。"
+                    "已支持选择具体分集并进入独立播放请求页；源站播放解析将在后续阶段接入。"
                 } else {
                     "漫画和轻小说章节已接入阅读器；阅读位置会自动保存并支持继续阅读。"
                 },
@@ -400,7 +406,12 @@ private fun DetailSectionCard(title: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun EpisodeGridRow(episodes: List<Episode>, rowIndex: Int, columns: Int) {
+private fun EpisodeGridRow(
+    episodes: List<Episode>,
+    rowIndex: Int,
+    columns: Int,
+    onOpenEpisode: (Episode) -> Unit,
+) {
     CompactGridRow(columns) { column ->
         val episode = episodes.getOrNull(rowIndex * columns + column)
         if (episode == null) {
@@ -410,6 +421,7 @@ private fun EpisodeGridRow(episodes: List<Episode>, rowIndex: Int, columns: Int)
                 modifier = Modifier.weight(1f),
                 title = episode.title.ifBlank { "第 ${episode.number ?: rowIndex * columns + column + 1} 集" },
                 subtitle = episode.durationMs?.let { "${it / 60_000} 分钟" },
+                onClick = { onOpenEpisode(episode) },
             )
         }
     }

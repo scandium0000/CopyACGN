@@ -4,6 +4,8 @@ import com.copyacgn.domain.model.ContentId
 import com.copyacgn.domain.model.ContentStructure
 import com.copyacgn.domain.model.ContentType
 import com.copyacgn.domain.model.ProviderId
+import com.copyacgn.domain.model.PlaybackRequest
+import com.copyacgn.domain.model.PlaybackSource
 import com.copyacgn.domain.model.WorkDetail
 import com.copyacgn.domain.model.WorkSummary
 
@@ -45,6 +47,11 @@ interface CatalogProvider : Provider { suspend fun catalog(request: PageRequest 
 interface SearchProvider : Provider { suspend fun search(query: String, request: PageRequest = PageRequest()): Page<WorkSummary> }
 interface WorkDetailProvider : Provider { suspend fun workDetail(contentId: ContentId): WorkDetail? }
 interface ContentStructureProvider : Provider { suspend fun contentStructure(contentId: ContentId): ContentStructure? }
+
+/** Optional capability implemented only by anime sources with a verified playback resolver. */
+interface PlaybackProvider : Provider {
+    suspend fun resolvePlayback(request: PlaybackRequest): PlaybackSource
+}
 
 class ProviderException(
     val reason: Reason,

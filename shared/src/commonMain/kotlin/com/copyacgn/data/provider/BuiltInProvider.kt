@@ -17,6 +17,8 @@ import com.copyacgn.domain.model.VolumeId
 import com.copyacgn.domain.model.ContentStructure
 import com.copyacgn.domain.model.ContentType
 import com.copyacgn.domain.model.ProviderId
+import com.copyacgn.domain.model.PlaybackRequest
+import com.copyacgn.domain.model.PlaybackSource
 import com.copyacgn.domain.model.WorkDetail
 import com.copyacgn.domain.model.WorkSummary
 import com.copyacgn.domain.provider.CatalogProvider
@@ -30,6 +32,7 @@ import com.copyacgn.domain.provider.PageRequest
 import com.copyacgn.domain.provider.ProviderCapability
 import com.copyacgn.domain.provider.ProviderDescriptor
 import com.copyacgn.domain.provider.ProviderException
+import com.copyacgn.domain.provider.PlaybackProvider
 import com.copyacgn.domain.provider.SearchProvider
 import com.copyacgn.domain.provider.WorkDetailProvider
 import kotlinx.coroutines.CancellationException
@@ -55,7 +58,7 @@ class BuiltInProvider(
     private val animeProvider: BuiltInAnimeProvider = YinghuaProvider(),
     private val bangumiProvider: BangumiProvider? = null,
     private val additionalAnimeProviders: Map<String, BuiltInAnimeProvider> = defaultAnimeProviders(),
-) : CatalogProvider, SearchProvider, WorkDetailProvider, ContentStructureProvider, FilterOptionsProvider, MangaContentProvider, NovelContentProvider {
+) : CatalogProvider, SearchProvider, WorkDetailProvider, ContentStructureProvider, FilterOptionsProvider, MangaContentProvider, NovelContentProvider, PlaybackProvider {
     /** Shared by the manga and light-novel branches; MAPI and API selections remain independent. */
     val mirrorSettings = CopyMangaMirrorSettingsStore()
 
@@ -103,7 +106,12 @@ class BuiltInProvider(
             ProviderCapability.MANGA_PAGES,
             ProviderCapability.NOVEL_CONTENT,
             ProviderCapability.FILTER_OPTIONS,
-        ),
+        ).let { baseCapabilities ->
+            if (registeredAnimeProviders.values.any { source ->
+                    source is PlaybackProvider &&
+                        ProviderCapability.PLAYBACK in source.descriptor.capabilities
+                }) baseCapabilities + ProviderCapability.PLAYBACK else baseCapabilities
+        },
         supportedTypes = ContentType.entries.toSet(),
     )
 
@@ -135,6 +143,18 @@ class BuiltInProvider(
     override suspend fun contentStructure(contentId: ContentId): ContentStructure = when {
         contentId.value.startsWith("copymanga:") -> copyProvider.contentStructure(contentId)
         else -> animeProviderForContentId(contentId).contentStructure(contentId)
+    }
+
+    /** Resolve an episode only through the source adapter that owns its work ID. */
+    override suspend fun resolvePlayback(request: PlaybackRequest): PlaybackSource {
+        val source = animeProviderForContentId(request.contentId)
+        if (source !is PlaybackProvider || ProviderCapability.PLAYBACK !in source.descriptor.capabilities) {
+            throw ProviderException(
+                ProviderException.Reason.UNSUPPORTED_CAPABILITY,
+                "当前动漫源尚未实现经过验证的播放地址解析。",
+            )
+        }
+        return source.resolvePlayback(request)
     }
 
     override suspend fun mangaChapterContent(
