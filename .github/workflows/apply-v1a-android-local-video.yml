@@ -49,7 +49,7 @@ jobs:
           if repo not in archive.parents or not archive.is_file() or archive.suffix.lower() != ".zip":
               raise SystemExit(f"V1-A update ZIP not found: {raw}")
 
-          expected = "1994e56fb3775cbba31005920da0912ef26b502d67126888d449e898557da43f"
+          expected = "07b62aea5ad576e3077b1973cc5906b7d7ef602053ed8f9db767efce566792cf"
           actual = hashlib.sha256(archive.read_bytes()).hexdigest()
           if not hmac.compare_digest(actual, expected):
               raise SystemExit(f"ZIP SHA-256 mismatch: expected {expected}, got {actual}")
