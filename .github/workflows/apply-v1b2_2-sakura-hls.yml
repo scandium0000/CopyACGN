@@ -12,7 +12,7 @@ on:
       repair_archive_path:
         description: Repository-relative path to this CI repair ZIP
         required: true
-        default: copyacgn-v1b2_2-sakura-hls-repair-v6.zip
+        default: copyacgn-v1b2_2-sakura-hls-repair-v7.zip
         type: string
 
 permissions:
@@ -49,7 +49,7 @@ jobs:
           repo = Path(os.environ["GITHUB_WORKSPACE"]).resolve()
           runner_temp = Path(os.environ["RUNNER_TEMP"]).resolve()
           expected_base_sha256 = "dab41c544053c4dfcb7aad06a7834a1876d02a8f87a13994238de5db74cd1ed5"
-          expected_repair_sha256 = "996d85e28566e80f0618542e79b4759c3b31f1fdb2e5e2868732217cb57b04ce"
+          expected_repair_sha256 = "bb00e8f0e57ca4b6d61a94735fdc99d2a23ee704643b6ab35fbb744cbaf75a39"
 
           required_base = {
               "README.txt", "apply_v1b2_sakura.py", "docs/V1_B2_2_SAKURA_HLS.md",
@@ -206,7 +206,18 @@ jobs:
           expected_path_assertion = """assertEquals("/v/71106-2-4", request.url.encodedPath.trimEnd('/'))"""
           if expected_path_assertion not in test_file:
               raise SystemExit("Sakura integration test must normalize Ktor encodedPath with trimEnd('/') before asserting")
-          print("Apache-2.0, public-media boundaries, Playwright setup and Sakura URL assertion verified")
+          expected_referer_assertion = """assertEquals(episodePageUrl.trimEnd('/'), request.headers["Referer"]?.trimEnd('/') ?: "")"""
+          if expected_referer_assertion not in test_file:
+              raise SystemExit("Sakura integration test must normalize the Referer URL before comparing")
+          if "client = HttpClient(engine) { followRedirects = false }" not in test_file:
+              raise SystemExit("Sakura MockEngine integration test must explicitly disable automatic redirects")
+
+          expected_player_regex = """["']?(?:url|file|playurl|m3u8|hls)["']?\\s*[:=]\\s*["']([^"'<>]{8,8192})["']"""
+          if expected_player_regex not in resolver:
+              raise SystemExit("Sakura inline player Regex must use JS-compatible unescaped quote characters")
+          if ("[" + chr(92) + chr(34) + chr(39) + "]") in resolver:
+              raise SystemExit("Sakura inline player Regex still contains an unnecessary escaped quote")
+          print("Apache-2.0, public-media boundaries, Playwright setup, JS Regex and Sakura test normalization verified")
           PY
 
       - name: Set up JDK 21
@@ -278,6 +289,7 @@ jobs:
           rm -f -- "$GITHUB_WORKSPACE/copyacgn-v1b2_2-sakura-hls-repair-v3.zip"
           rm -f -- "$GITHUB_WORKSPACE/copyacgn-v1b2_2-sakura-hls-repair-v4.zip"
           rm -f -- "$GITHUB_WORKSPACE/copyacgn-v1b2_2-sakura-hls-repair-v5.zip"
+          rm -f -- "$GITHUB_WORKSPACE/copyacgn-v1b2_2-sakura-hls-repair-v6.zip"
           git add -A -- \
             "$BASE_ARCHIVE_PATH" \
             "$REPAIR_ARCHIVE_PATH" \
@@ -290,7 +302,8 @@ jobs:
             copyacgn-v1b2_2-sakura-hls-repair.zip \
             copyacgn-v1b2_2-sakura-hls-repair-v3.zip \
             copyacgn-v1b2_2-sakura-hls-repair-v4.zip \
-            copyacgn-v1b2_2-sakura-hls-repair-v5.zip; do
+            copyacgn-v1b2_2-sakura-hls-repair-v5.zip \
+            copyacgn-v1b2_2-sakura-hls-repair-v6.zip; do
             if git ls-files --error-unmatch "$old_archive" >/dev/null 2>&1; then
               git add -A -- "$old_archive"
             fi
@@ -380,7 +393,4 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: CopyACGN-Android-debug-Sakura-V1B2-2-repair
-          path: androidApp/build/outputs/apk/debug/*.apk
-          if-no-files-found: warn
-          retention-days: 14
+          na
