@@ -73,6 +73,18 @@ class MangaZoomStateTest {
     }
 
     @Test
+    fun combinedPinchAndCentroidMovementAreAppliedBeforeSingleClamp() {
+        val state = MangaZoomState()
+        state.updateViewport(IntSize(1_000, 1_000))
+        state.updateImageSize(Size(1_000f, 1_000f))
+
+        state.transformBy(2f, Offset(250f, 250f), Offset(20f, -15f))
+
+        assertEquals(Offset(270f, 235f), state.offset)
+        assertEquals(2f, state.scale)
+    }
+
+    @Test
     fun zoomAtAFocusPointKeepsThePanWithinBounds() {
         val state = MangaZoomState()
         state.updateViewport(IntSize(800, 1_200))

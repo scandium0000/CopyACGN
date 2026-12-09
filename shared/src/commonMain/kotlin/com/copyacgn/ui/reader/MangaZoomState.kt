@@ -49,6 +49,21 @@ internal class MangaZoomState {
         offset = clamp(offset + delta, scale)
     }
 
+    /** Applies pinch scale and centroid translation as one transform, then clamps once. */
+    fun transformBy(factor: Float, focus: Offset, panDelta: Offset = Offset.Zero) {
+        if (!factor.isFinite() || factor <= 0f) return
+        val next = (scale * factor).coerceIn(1f, 5f)
+        val ratio = next / scale
+        val center = Offset(viewport.width / 2f, viewport.height / 2f)
+        val localFocus = focus - center
+        val nextOffset = Offset(
+            x = (offset.x - localFocus.x) * ratio + localFocus.x + panDelta.x,
+            y = (offset.y - localFocus.y) * ratio + localFocus.y + panDelta.y,
+        )
+        scale = next
+        offset = if (scale <= 1.01f) Offset.Zero else clamp(nextOffset, scale)
+    }
+
     /** Restores the saved magnification after a page is reconstructed. Pan intentionally resets. */
     fun restoreScale(value: Float) {
         scale = if (value.isFinite()) value.coerceIn(1f, 5f) else 1f

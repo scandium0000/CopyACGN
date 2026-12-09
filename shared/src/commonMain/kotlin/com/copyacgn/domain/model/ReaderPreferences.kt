@@ -37,6 +37,7 @@ data class ReaderPreferences(
     val novelParagraphSpacingDp: Float = 12f,
     val palette: ReaderPalette = ReaderPalette.SYSTEM,
     val useSerifFont: Boolean = false,
+    val convertTraditionalToSimplified: Boolean = false,
 ) {
     init {
         require(novelFontSizeSp in 12f..36f)

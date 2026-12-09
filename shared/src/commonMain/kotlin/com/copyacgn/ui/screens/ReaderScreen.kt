@@ -96,6 +96,7 @@ import com.copyacgn.domain.model.NovelReadMode
 import com.copyacgn.domain.model.ProgressPayload
 import com.copyacgn.domain.model.ReaderPalette
 import com.copyacgn.domain.model.ReaderPreferences
+import com.copyacgn.ui.reader.ChineseConverter
 import com.copyacgn.ui.reader.MangaZoomState
 import com.copyacgn.ui.reader.NovelPageBlock
 import com.copyacgn.ui.reader.NovelPageSlice
@@ -607,8 +608,7 @@ private fun ZoomableMangaImage(
                             val zoom = if (pressed.size >= 2 && previousSpan > 0f) span / previousSpan else 1f
                             // Scale around the previous centroid, then apply the centroid movement
                             // once. Using the current centroid and adding pan double-counts motion.
-                            zoomState.zoomBy(zoom, previous ?: centroid)
-                            zoomState.panBy(pan)
+                            zoomState.transformBy(zoom, previous ?: centroid, pan)
                             pressed.forEach { it.consume() }
                         }
                         previousCentroid = centroid
@@ -682,6 +682,21 @@ private fun NovelReaderScreen(
     onOpenSection: (String) -> Unit,
 ) {
     val volume = state.novelVolume ?: return
+    val displayBlocks = remember(volume.blocks, preferences.convertTraditionalToSimplified) {
+        if (!preferences.convertTraditionalToSimplified) volume.blocks else volume.blocks.map { block ->
+            when (block) {
+                is NovelContentBlock.Heading -> block.copy(
+                    title = ChineseConverter.toSimplified(block.title),
+                )
+                is NovelContentBlock.Paragraph -> block.copy(
+                    text = ChineseConverter.toSimplified(block.text),
+                )
+                is NovelContentBlock.Illustration -> block.copy(
+                    caption = ChineseConverter.toSimplified(block.caption),
+                )
+            }
+        }
+    }
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val textColor = paletteText(preferences.palette)
@@ -794,7 +809,7 @@ private fun NovelReaderScreen(
                 textMeasurer,
             ) {
                 NovelPaginator.paginate(
-                    blocks = volume.blocks,
+                    blocks = displayBlocks,
                     contentWidthPx = contentWidthPx,
                     contentHeightPx = contentHeightPx,
                     textMeasurer = textMeasurer,
@@ -807,6 +822,7 @@ private fun NovelReaderScreen(
             // Scroll restoration must wait for fresh TextLayoutResults after width/font changes.
             val layoutByAnchor = remember(
                 volume.volumeId,
+                preferences.convertTraditionalToSimplified,
                 contentWidthPx,
                 preferences.novelFontSizeSp,
                 preferences.novelLineHeightMultiplier,
@@ -815,6 +831,7 @@ private fun NovelReaderScreen(
             ) { mutableStateMapOf<String, TextLayoutResult>() }
             var positionRestored by remember(
                 volume.volumeId,
+                preferences.convertTraditionalToSimplified,
                 preferences.novelReadMode,
                 contentWidthPx,
                 contentHeightPx,
@@ -957,7 +974,7 @@ private fun NovelReaderScreen(
                                 ),
                                 verticalArrangement = Arrangement.spacedBy(0.dp),
                             ) {
-                                items(volume.blocks, key = { it.anchor }) { block ->
+                                items(displayBlocks, key = { it.anchor }) { block ->
                                     NovelBlockView(
                                         block = block,
                                         paragraphStyle = paragraphStyle,
@@ -1271,6 +1288,19 @@ private fun ReaderPreferencesSheet(
                     onCheckedChange = { enabled -> onUpdate { it.copy(useSerifFont = enabled) } },
                 )
             }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("正文实时繁转简")
+                Switch(
+                    checked = preferences.convertTraditionalToSimplified,
+                    onCheckedChange = { enabled ->
+                        onUpdate { it.copy(convertTraditionalToSimplified = enabled) }
+                    },
+                )
+            }
             Spacer(Modifier.height(18.dp))
         }
     }
@@ -1332,8 +1362,7 @@ private fun ImagePreviewDialog(url: String, onDismiss: () -> Unit) {
                                 val zoom = if (pressed.size >= 2 && previousSpan > 0f) {
                                     span / previousSpan
                                 } else 1f
-                                zoomState.zoomBy(zoom, center)
-                                zoomState.panBy(pan)
+                                zoomState.transformBy(zoom, previousCentroid ?: center, pan)
                                 pressed.forEach { it.consume() }
                             }
                             previousCentroid = center
