@@ -1,0 +1,11 @@
+Modified by CopyACGN V1-A (2026-12-09): added AndroidX Media3 attribution.
+This project is distributed under the Apache License, Version 2.0. See the `LICENSE` file.
+
+Third-party components and any source-derived files may carry separate licenses and attribution requirements. See `THIRD_PARTY_NOTICES.md` and the corresponding license files under `licenses/`.
+
+No Copycopy source files have been copied into this repository as part of this bootstrap package. The Copycopy MIT text is included to prepare for possible compliant migration and attribution if selected source files are later reused.
+
+Kotlin/KMP-App-Template scaffold source: Copyright 2023 JetBrains s.r.o. and respective authors and developers.
+See THIRD_PARTY_NOTICES.md and licenses/KMP-App-Template-APACHE-2.0.txt for source revision and license details.
+
+AndroidX Media3 1.11.1 is used for Android local-file playback under Apache License 2.0; upstream: https://github.com/androidx/media. No Media3 source files are copied into this repository.

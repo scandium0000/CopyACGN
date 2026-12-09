@@ -1,3 +1,4 @@
+// Modified by CopyACGN V1-A (2026-12-09): add AndroidX Media3 and Compose playback UI dependencies.
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -11,6 +12,12 @@ dependencies {
     implementation(libs.compose.uiToolingPreview)
     implementation(libs.compose.foundation)
     implementation(libs.ktor.client.okhttp)
+    implementation(libs.compose.ui)
+    implementation(libs.compose.material3)
+    implementation(libs.compose.material.icons.core)
+    implementation(libs.androidx.lifecycle.runtimeCompose)
+    implementation(libs.media3.exoplayer)
+    implementation(libs.media3.ui)
 
     // Android instrumentation test runner and JUnit 4 integration.
     androidTestImplementation("androidx.test:runner:1.7.0")

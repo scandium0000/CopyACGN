@@ -1,3 +1,4 @@
+<!-- Modified by CopyACGN V1-A (2026-12-09): record the Android local-video milestone. -->
 # Engineering Roadmap
 
 **Version:** 0.1 · **Date:** 2026-12-05
@@ -63,3 +64,9 @@ Desktop packaging, iOS lifecycle/storage, accessibility/performance/offline/migr
 ## A7 — Release engineering
 
 Versioning, release channels, signing/secrets, CI/CD, privacy-minimizing diagnostics and distribution checklists.
+
+## V1-A — Android local video library and playback
+
+**Implementation package:** Android-only local playback using AndroidX Media3 1.11.1 (Apache-2.0). The app adds a private local-video library, persistent document URI grants, Media3 PlayerView controls, and locally persisted resume position. Emulator navigation smoke coverage is included. Physical-device file-picker and real-media validation remain required.
+
+**Deferred:** network/site playback providers, playback-address extraction, CME integration, subtitle handling, advanced audio tracks, background playback service, and iOS/Desktop/Web playback.

@@ -1,3 +1,4 @@
+<!-- Modified by CopyACGN V1-A (2026-12-09): attribute AndroidX Media3. -->
 # Third-party notices and source provenance
 
 ## Copycopy (reference project and selected adapted sources)
@@ -62,3 +63,12 @@ Before distributing application binaries, generate and review a complete depende
 - Upstream license copy: `licenses/KMP-App-Template-APACHE-2.0.txt`
 - Adaptations: package and application identifiers changed to `com.copyacgn`; root project name changed to `CopyACGN`; template demo entry screen replaced by the CopyACGN A1 shell; toolchain versions pinned to the A1 baseline.
 - The upstream template's module/build configuration and platform host structure are used as the initial scaffold. Review the pinned commit before upgrading or replacing this baseline.
+
+## AndroidX Media3 (ExoPlayer)
+
+- Dependencies: `androidx.media3:media3-exoplayer:1.11.1` and `androidx.media3:media3-ui:1.11.1`.
+- Upstream repository: https://github.com/androidx/media
+- License: Apache License 2.0 (`Apache-2.0`); upstream license and notices remain authoritative.
+- Use in CopyACGN: Android-only local-file playback through the public Media3 APIs. No Media3 source files are copied into this repository.
+- The project-root `LICENSE` remains the license for original CopyACGN code. Media3 remains a separately attributed third-party dependency under its own Apache-2.0 terms.
+- Before distributing binaries, review the complete resolved runtime dependency inventory and preserve all applicable license/NOTICE materials; this entry is not a substitute for a transitive dependency audit.

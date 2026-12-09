@@ -1,3 +1,4 @@
+<!-- Modified by CopyACGN V1-A (2026-12-09): document Android local video playback status. -->
 <p align="center">
   <img
     src="docs/copyacgn-icon.png"
@@ -73,7 +74,7 @@ Development uses a GitHub-first workflow: source changes are managed through Git
 - C1 automated coverage uses fixtures and MockEngine. Live endpoints are untrusted, changeable dependencies; smoke-test observations are not availability guarantees. Web runtime access additionally depends on CORS/browser restrictions.
 - The regular CI workflow runs Shared tests, Android Debug APK packaging, and the Desktop build, and uploads `CopyACGN-Android-debug` when all required steps succeed.
 - Library and progress repositories are still in-memory; SQLDelight persistence and migrations are not implemented.
-- Local-novel import, chapter content, manga pages, playback, and the actual readers are not implemented. Catalog access does not imply content or playback capability.
+- Android V1-A adds a local video library and Media3-based file playback with persisted resume position. Remote/site playback, CME integration, subtitles, and non-Android players remain future work. Local-novel import and other deferred reader work remain incomplete. Catalog access does not imply content or playback capability.
 - iOS and Web remain separate platform validation gates.
 
 ## 法律责任与合规声明

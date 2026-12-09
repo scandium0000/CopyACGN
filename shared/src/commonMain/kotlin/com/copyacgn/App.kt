@@ -1,3 +1,4 @@
+// Modified by CopyACGN V1-A (2026-12-09): add the Android local-video host callback.
 package com.copyacgn
 
 import androidx.compose.foundation.layout.Column
@@ -107,7 +108,7 @@ import kotlin.time.ExperimentalTime
 
 @OptIn(ExperimentalTime::class)
 @Composable
-fun App() {
+fun App(onOpenLocalVideos: (() -> Unit)? = null) {
     val scope = rememberCoroutineScope()
     val navController = rememberNavController()
 
@@ -204,6 +205,7 @@ fun App() {
                         categoryState = categoryState,
                         categoryController = categoryController,
                         searchController = searchController,
+                        onOpenLocalVideos = onOpenLocalVideos,
                     )
                 }
                 composable<CategoryRoute> {
@@ -217,6 +219,7 @@ fun App() {
                         categoryState = categoryState,
                         categoryController = categoryController,
                         searchController = searchController,
+                        onOpenLocalVideos = onOpenLocalVideos,
                     )
                 }
                 composable<RankRoute> {
@@ -230,6 +233,7 @@ fun App() {
                         categoryState = categoryState,
                         categoryController = categoryController,
                         searchController = searchController,
+                        onOpenLocalVideos = onOpenLocalVideos,
                     )
                 }
                 composable<LibraryRoute> {
@@ -243,6 +247,7 @@ fun App() {
                         categoryState = categoryState,
                         categoryController = categoryController,
                         searchController = searchController,
+                        onOpenLocalVideos = onOpenLocalVideos,
                     )
                 }
                 composable<ProfileRoute> {
@@ -256,6 +261,7 @@ fun App() {
                         categoryState = categoryState,
                         categoryController = categoryController,
                         searchController = searchController,
+                        onOpenLocalVideos = onOpenLocalVideos,
                     )
                 }
                 composable<SearchRoute> {
@@ -413,6 +419,7 @@ private fun MainTabDestination(
     categoryState: CategoryUiState,
     categoryController: CategoryController,
     searchController: SearchController,
+    onOpenLocalVideos: (() -> Unit)?,
 ) {
     LaunchedEffect(selectedTab) {
         controller.selectTab(selectedTab)
@@ -448,6 +455,7 @@ private fun MainTabDestination(
         onOpenNetworkToolbox = { navController.navigate(NetworkToolboxRoute) },
         onOpenAppearance = { navController.navigate(AppearanceSettingsRoute) },
         onOpenAbout = { navController.navigate(AboutRoute) },
+        onOpenLocalVideos = onOpenLocalVideos,
         categoryState = categoryState,
         categoryController = categoryController,
     )
@@ -469,6 +477,7 @@ private fun MainScaffold(
     onOpenNetworkToolbox: () -> Unit,
     onOpenAppearance: () -> Unit,
     onOpenAbout: () -> Unit,
+    onOpenLocalVideos: (() -> Unit)?,
     categoryState: CategoryUiState,
     categoryController: CategoryController,
 ) {
@@ -569,6 +578,7 @@ private fun MainScaffold(
                     onOpenNetworkToolbox = onOpenNetworkToolbox,
                     onOpenAppearance = onOpenAppearance,
                     onOpenAbout = onOpenAbout,
+                    onOpenLocalVideos = onOpenLocalVideos,
                 )
             }
         }

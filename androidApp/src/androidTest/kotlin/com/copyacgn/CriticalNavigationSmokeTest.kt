@@ -1,3 +1,4 @@
+// Modified by CopyACGN V1-A (2026-12-09): smoke-test the local-video library route.
 package com.copyacgn
 
 import android.content.Intent
@@ -34,6 +35,15 @@ class CriticalNavigationSmokeTest {
         findAppElement("Bangumi API Base URL input") {
             isEditable && textAsString() == BANGUMI_API_BASE_URL
         }
+    }
+
+    @Test
+    fun localVideoLibraryOpensFromProfile() = uiAutomator {
+        launchHome()
+        clickAppElement("profile tab") { textAsString() == PROFILE_TAB_LABEL }
+        clickAppElement("local video profile row") { textAsString() == LOCAL_VIDEO_ACTION_LABEL }
+        findAppElement("local video library title") { textAsString() == LOCAL_VIDEO_SCREEN_TITLE }
+        findAppElement("local video empty state") { textAsString() == LOCAL_VIDEO_EMPTY_LABEL }
     }
 
     private fun UiAutomatorTestScope.launchHome() {
@@ -99,6 +109,9 @@ class CriticalNavigationSmokeTest {
         const val PROFILE_CONTENT_TITLE = "本地用户"
         const val NETWORK_TOOLBOX_ACTION_LABEL = "网络工具箱"
         const val NETWORK_TOOLBOX_CARD_TITLE = "API 端点"
+        const val LOCAL_VIDEO_ACTION_LABEL = "本地视频"
+        const val LOCAL_VIDEO_SCREEN_TITLE = "本地视频"
+        const val LOCAL_VIDEO_EMPTY_LABEL = "还没有添加视频"
         const val BANGUMI_API_BASE_URL = "https://api.bgm.tv"
     }
 }

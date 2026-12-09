@@ -1,3 +1,4 @@
+// Modified by CopyACGN V1-A (2026-12-09): add the Android local-video entry.
 package com.copyacgn.ui.screens
 
 import androidx.compose.foundation.clickable
@@ -38,6 +39,7 @@ fun ProfileScreen(
     onOpenNetworkToolbox: () -> Unit,
     onOpenAppearance: () -> Unit,
     onOpenAbout: () -> Unit,
+    onOpenLocalVideos: (() -> Unit)? = null,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -109,6 +111,19 @@ fun ProfileScreen(
                     icon = { Text("⌁", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary) },
                     onClick = onOpenNetworkToolbox,
                 )
+            }
+        }
+
+        if (onOpenLocalVideos != null) {
+            item {
+                ProfileGroup(title = "本地媒体") {
+                    ProfileActionRow(
+                        title = "本地视频",
+                        subtitle = "从设备选择文件，保存播放位置并继续观看",
+                        icon = { Text("▶", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary) },
+                        onClick = onOpenLocalVideos,
+                    )
+                }
             }
         }
 
