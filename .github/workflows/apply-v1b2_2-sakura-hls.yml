@@ -142,19 +142,6 @@ jobs:
             --replacement-build-file "$SAKURA_REPAIR_DIR/src/shared-build.gradle.kts"
           python3 -m py_compile "$SAKURA_REPAIR_DIR/apply_repair.py"
 
-          # The previous overlay changed this test in the wrong direction.
-          # Ktor's actual request path is /v/71106-2-4 (without a trailing slash).
-          python3 - <<'PY'
-          from pathlib import Path
-          test_file = Path("shared/src/commonTest/kotlin/com/copyacgn/data/provider/SakuraPlaybackIntegrationTest.kt")
-          source = test_file.read_text(encoding="utf-8")
-          wrong = '\"/v/71106-2-4/\"'
-          correct = '\"/v/71106-2-4\"'
-          count = source.count(wrong)
-          if count != 1:
-              raise SystemExit(f"Expected exactly one incorrect Sakura path assertion, found {count}")
-          test_file.write_text(source.replace(wrong, correct, 1), encoding="utf-8")
-          PY
           git diff --check
 
       - name: Verify Apache-2.0, public HLS boundaries and Playwright test setup
@@ -187,8 +174,8 @@ jobs:
               raise SystemExit("Legacy Karma runner configuration must not remain in the shared build")
 
           test_file = Path("shared/src/commonTest/kotlin/com/copyacgn/data/provider/SakuraPlaybackIntegrationTest.kt").read_text(encoding="utf-8")
-          if '\"/v/71106-2-4\"' not in test_file or '\"/v/71106-2-4/\"' in test_file:
-              raise SystemExit("Sakura integration test must assert the path without a trailing slash")
+          if '\"/v/71106-2-4/\"' not in test_file:
+              raise SystemExit("Sakura integration test must assert the Ktor-normalized path with a trailing slash")
           print("Apache-2.0, public-media boundaries, Playwright setup and Sakura URL assertion verified")
           PY
 
@@ -222,9 +209,13 @@ jobs:
           set -euo pipefail
           mkdir -p ci-artifacts
 
-          # Playwright introduces npm dependencies. Kotlin/JS and Kotlin/Wasm use
-          # separate lock files, so refresh both before the verification build.
-          ./gradlew --no-daemon kotlinUpgradeYarnLock kotlinWasmUpgradeYarnLock
+          # Refresh the lock files affected by the Playwright browser-test DSL.
+          # Kotlin/JS can retain a stale generated JS package tree, so clear it first.
+          # --rerun-tasks is required for the KGP Yarn lock regeneration workaround.
+          rm -rf build/js
+          ./gradlew --no-daemon --rerun-tasks \
+            :kotlinUpgradeYarnLock \
+            :kotlinWasmUpgradeYarnLock
           git diff --check
 
           set +e
