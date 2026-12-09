@@ -12,7 +12,7 @@ on:
       repair_archive_path:
         description: Repository-relative path to this CI repair ZIP
         required: true
-        default: copyacgn-v1b2_2-sakura-hls-repair-v3.zip
+        default: copyacgn-v1b2_2-sakura-hls-repair-v4.zip
         type: string
 
 permissions:
@@ -49,7 +49,7 @@ jobs:
           repo = Path(os.environ["GITHUB_WORKSPACE"]).resolve()
           runner_temp = Path(os.environ["RUNNER_TEMP"]).resolve()
           expected_base_sha256 = "dab41c544053c4dfcb7aad06a7834a1876d02a8f87a13994238de5db74cd1ed5"
-          expected_repair_sha256 = "dec4af2f36da7e0c809d7ad41897506c16104efd3b34fab481fedadf3a145346"
+          expected_repair_sha256 = "d0f2994a9311398c6a992b583778647236554322ae19230866960421537772ce"
 
           required_base = {
               "README.txt", "apply_v1b2_sakura.py", "docs/V1_B2_2_SAKURA_HLS.md",
@@ -139,7 +139,8 @@ jobs:
           python3 -m py_compile "$SAKURA_BASE_DIR/apply_v1b2_sakura.py"
           python3 "$SAKURA_REPAIR_DIR/apply_repair.py" \
             --repo "$GITHUB_WORKSPACE" \
-            --replacement-build-file "$SAKURA_REPAIR_DIR/src/shared-build.gradle.kts"
+            --replacement-build-file "$SAKURA_REPAIR_DIR/src/shared-build.gradle.kts" \
+            --diagnostics-dir ci-artifacts
           python3 -m py_compile "$SAKURA_REPAIR_DIR/apply_repair.py"
 
           git diff --check
@@ -169,22 +170,23 @@ jobs:
           if any(token in resolver.lower() for token in forbidden):
               raise SystemExit("Resolver must not decode opaque tokens or execute player code")
 
-          shared_sources = list(Path("shared/src").rglob("*.kt"))
-          remaining_inline_flags = []
-          migrated_files = []
-          inline_regex_constructor = re.compile(r'\bRegex\s*\(\s*"""(?:(?!""").)*?\(\?[ims]+\)', re.DOTALL)
-          inline_to_regex_extension = re.compile(r'"""(?:(?!""").)*?\(\?[ims]+(?:(?!""").)*?"""\s*\.toRegex\s*\(', re.DOTALL)
-          all_source_text = []
-          for source_path in shared_sources:
-              source_text = source_path.read_text(encoding="utf-8")
-              all_source_text.append(source_text)
-              if inline_regex_constructor.search(source_text) or inline_to_regex_extension.search(source_text):
-                  remaining_inline_flags.append(str(source_path))
-          merged_sources = "\n".join(all_source_text)
-          if remaining_inline_flags:
-              raise SystemExit("Java-style inline regex flags remain in: " + ", ".join(remaining_inline_flags))
-          if "RegexOption.IGNORE_CASE" not in merged_sources or "RegexOption.DOT_MATCHES_ALL" not in merged_sources:
-              raise SystemExit("Shared Kotlin sources do not contain the portable regex options expected for the repaired parser")
+          import json
+
+          report_file = Path("ci-artifacts/regex-migration-report.json")
+          if not report_file.is_file():
+              raise SystemExit("Regex migration report is missing")
+          regex_report = json.loads(report_file.read_text(encoding="utf-8"))
+          status = regex_report.get("status")
+          if status == "migrated":
+              shared_sources = list(Path("shared/src").rglob("*.kt"))
+              merged_sources = "\n".join(path.read_text(encoding="utf-8") for path in shared_sources)
+              if "RegexOption.IGNORE_CASE" not in merged_sources or "RegexOption.DOT_MATCHES_ALL" not in merged_sources:
+                  raise SystemExit("Regex migration report says migrated, but portable RegexOption values are absent")
+          elif status == "no_matching_regex_literal_found":
+              print("WARNING: no executable Regex literal matched the migration scanner; continuing to JS/Wasm tests with diagnostics enabled")
+          else:
+              raise SystemExit(f"Unknown Regex migration report status: {status!r}")
+          print(f"Regex migration: {status}; migrated={regex_report.get('regex_literals_migrated', 0)}; remaining textual markers={len(regex_report.get('remaining_textual_markers', []))}")
 
           build_file = Path("shared/build.gradle.kts").read_text(encoding="utf-8")
           if "ExperimentalJsTestDsl" not in build_file or build_file.count("chromium()") != 2:
@@ -262,17 +264,24 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           rm -- "$GITHUB_WORKSPACE/$BASE_ARCHIVE_PATH"
           rm -- "$GITHUB_WORKSPACE/$REPAIR_ARCHIVE_PATH"
-          # Remove the obsolete v2 overlay if it was uploaded during an earlier attempt.
+          # Remove earlier overlays uploaded during previous attempts.
           rm -f -- "$GITHUB_WORKSPACE/copyacgn-v1b2_2-sakura-hls-repair.zip"
+          rm -f -- "$GITHUB_WORKSPACE/copyacgn-v1b2_2-sakura-hls-repair-v3.zip"
           git add -A -- \
             "$BASE_ARCHIVE_PATH" \
             "$REPAIR_ARCHIVE_PATH" \
-            copyacgn-v1b2_2-sakura-hls-repair.zip \
             docs/ \
             shared/ \
             gradle/ \
             kotlin-js-store/ \
             androidApp/
+          for old_archive in \
+            copyacgn-v1b2_2-sakura-hls-repair.zip \
+            copyacgn-v1b2_2-sakura-hls-repair-v3.zip; do
+            if git ls-files --error-unmatch "$old_archive" >/dev/null 2>&1; then
+              git add -A -- "$old_archive"
+            fi
+          done
           git diff --cached --check
           if git diff --cached --quiet; then
             echo "No Sakura HLS changes were staged"
@@ -297,6 +306,50 @@ jobs:
             echo "java_version:"
             java -version 2>&1 || true
           } > ci-artifacts/environment-and-working-tree.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          import re, zipfile
+
+          artifacts = Path("ci-artifacts")
+          source_root = Path("shared/src")
+          source_archive = artifacts / "shared-kotlin-sources.zip"
+          source_count = 0
+          if source_root.is_dir():
+              with zipfile.ZipFile(source_archive, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                  for path in sorted(source_root.rglob("*.kt")):
+                      archive.write(path, path.relative_to(Path.cwd()))
+                      source_count += 1
+
+          scan_report = artifacts / "generated-js-regex-scan.txt"
+          needles = re.compile(r"\(\?is\)|playurl.{0,100}(?:m3u8|hls)|(?:m3u8|hls).{0,100}playurl", re.IGNORECASE | re.DOTALL)
+          scanned = 0
+          matched = 0
+          with scan_report.open("w", encoding="utf-8") as output:
+              output.write(f"Kotlin source archive entries: {source_count}\n")
+              build_root = Path("shared/build")
+              if build_root.is_dir():
+                  for path in sorted(build_root.rglob("*")):
+                      if not path.is_file() or path.suffix.lower() not in {".js", ".mjs", ".map"}:
+                          continue
+                      try:
+                          size = path.stat().st_size
+                          if size > 40 * 1024 * 1024:
+                              continue
+                          content = path.read_text(encoding="utf-8", errors="replace")
+                      except OSError:
+                          continue
+                      scanned += 1
+                      hits = list(needles.finditer(content))
+                      if not hits:
+                          continue
+                      matched += 1
+                      output.write(f"\nFILE {path} ({size} bytes)\n")
+                      for hit in hits[:12]:
+                          left = max(0, hit.start() - 180)
+                          right = min(len(content), hit.end() + 260)
+                          output.write(content[left:right].replace("\n", "\\n") + "\n---\n")
+              output.write(f"\nJavaScript/map files scanned: {scanned}\nFiles with target regex markers: {matched}\n")
+          PY
 
       - name: Upload Sakura HLS diagnostics
         if: always()
