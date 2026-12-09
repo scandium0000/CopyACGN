@@ -1,0 +1,239 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Apply CopyACGN V1-B.1 Playback Contract
+
+on:
+  workflow_dispatch:
+    inputs:
+      archive_path:
+        description: Repository-relative path to the V1-B.1 update ZIP
+        required: true
+        default: copyacgn-v1b1-playback-contract.zip
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: copyacgn-v1b1-playback-contract-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  apply-and-verify:
+    name: Apply playback contract, test and commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+
+    steps:
+      - name: Check out CopyACGN
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Validate and extract V1-B.1 update archive
+        shell: bash
+        env:
+          ARCHIVE_PATH: ${{ inputs.archive_path }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path, PurePosixPath
+          from zipfile import ZipFile
+          import hashlib, hmac, os, shutil, stat
+
+          repo = Path(os.environ["GITHUB_WORKSPACE"]).resolve()
+          raw = os.environ.get("ARCHIVE_PATH", "").strip()
+          rel = PurePosixPath(raw)
+          if not raw or rel.is_absolute() or ".." in raw.split("/") or "\\" in raw:
+              raise SystemExit("archive_path must be a safe repository-relative path")
+          archive = (repo / Path(*rel.parts)).resolve()
+          if repo not in archive.parents or not archive.is_file() or archive.suffix.lower() != ".zip":
+              raise SystemExit(f"V1-B.1 update ZIP not found: {raw}")
+
+          expected = "7b6cc46141b72a046b917b2e1ae077ebaef0d9e98576d111fb3bfdc24b2acc17"
+          actual = hashlib.sha256(archive.read_bytes()).hexdigest()
+          if not hmac.compare_digest(actual, expected):
+              raise SystemExit(f"ZIP SHA-256 mismatch: expected {expected}, got {actual}")
+
+          required = {
+              "apply_v1b1.py",
+              "src/PlaybackModels.kt",
+              "src/AnimePlaybackScreen.kt",
+              "src/PlaybackContractTest.kt",
+              "docs/V1_B1_PLAYBACK_CONTRACT.md",
+              "README.txt",
+              "manifest.json",
+          }
+          destination = Path(os.environ["RUNNER_TEMP"]) / "copyacgn-v1b1-playback-contract"
+          shutil.rmtree(destination, ignore_errors=True)
+          destination.mkdir(parents=True, exist_ok=True)
+          names = set()
+          with ZipFile(archive) as zf:
+              bad = zf.testzip()
+              if bad:
+                  raise SystemExit(f"ZIP integrity check failed: {bad}")
+              if len(zf.infolist()) != len(required):
+                  raise SystemExit("V1-B.1 archive contains an unexpected number of entries")
+              for info in zf.infolist():
+                  name = info.filename
+                  member = PurePosixPath(name)
+                  mode = (info.external_attr >> 16) & 0xFFFF
+                  if member.is_absolute() or ".." in name.split("/") or "\\" in name or stat.S_ISLNK(mode):
+                      raise SystemExit(f"Unsafe ZIP member: {name}")
+                  if info.is_dir() or info.flag_bits & 1 or name in names or name not in required:
+                      raise SystemExit(f"Unexpected ZIP member: {name}")
+                  names.add(name)
+                  target = destination / name
+                  target.parent.mkdir(parents=True, exist_ok=True)
+                  target.write_bytes(zf.read(info))
+          if names != required:
+              raise SystemExit(f"Missing V1-B.1 archive members: {sorted(required - names)}")
+          print(f"Validated {archive.name}; SHA-256={actual}")
+          PY
+          echo "V1B1_SOURCE_DIR=$RUNNER_TEMP/copyacgn-v1b1-playback-contract" >> "$GITHUB_ENV"
+
+      - name: Apply V1-B.1 source update
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 "$V1B1_SOURCE_DIR/apply_v1b1.py"
+          python3 -m py_compile "$V1B1_SOURCE_DIR/apply_v1b1.py"
+          git diff --check
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Install Android SDK Platform 37.2
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$SDK_ROOT" ]; then
+            echo "ANDROID_HOME and ANDROID_SDK_ROOT are not set."
+            exit 1
+          fi
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            echo "sdkmanager not found at: $SDKMANAGER"
+            exit 1
+          fi
+          LICENSE_INPUT="$(printf 'y\n%.0s' {1..30})"
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses <<< "$LICENSE_INPUT"
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platforms;android-37.2"
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "system-images;android-37.0;google_apis;x86_64" || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "build-tools;37.0.0" || true
+
+      - name: Run shared tests and Android/Desktop builds
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p ci-artifacts
+          set +e
+          ./gradlew --no-daemon --stacktrace --warning-mode all \
+            :shared:allTests \
+            :androidApp:assembleDebug \
+            :desktopApp:assemble \
+            2>&1 | tee ci-artifacts/gradle-verification.log
+          status=${PIPESTATUS[0]}
+          set -e
+          if [ "$status" -ne 0 ]; then
+            echo "::error title=V1-B.1 Gradle verification failed::See ci-artifacts/gradle-verification.log"
+            exit "$status"
+          fi
+
+      - name: Enable KVM for Android Emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run Android UI smoke tests on API 37 emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          CI_ARTIFACTS: ${{ github.workspace }}/ci-artifacts
+        with:
+          api-level: "37.0"
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          cores: 2
+          ram-size: 2048M
+          heap-size: 512M
+          emulator-boot-timeout: 600
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          script: bash .github/scripts/run-android-smoke-tests.sh
+
+      - name: Commit and push verified V1-B.1 source changes
+        shell: bash
+        env:
+          ARCHIVE_PATH: ${{ inputs.archive_path }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          rm -- "$GITHUB_WORKSPACE/$ARCHIVE_PATH"
+          git add -A -- \
+            "$ARCHIVE_PATH" \
+            shared/src/commonMain/kotlin/com/copyacgn/domain/model/PlaybackModels.kt \
+            shared/src/commonMain/kotlin/com/copyacgn/domain/provider/ProviderContract.kt \
+            shared/src/commonMain/kotlin/com/copyacgn/domain/provider/ \
+            shared/src/commonMain/kotlin/com/copyacgn/data/provider/BuiltInProvider.kt \
+            shared/src/commonMain/kotlin/com/copyacgn/ui/screens/AnimePlaybackScreen.kt \
+            shared/src/commonMain/kotlin/com/copyacgn/ui/screens/DetailScreen.kt \
+            shared/src/commonMain/kotlin/com/copyacgn/App.kt \
+            shared/src/commonTest/kotlin/com/copyacgn/domain/model/PlaybackContractTest.kt \
+            docs/V1_B1_PLAYBACK_CONTRACT.md
+          git diff --cached --check
+          if git diff --cached --quiet; then
+            echo "No V1-B.1 source changes were staged."
+            exit 1
+          fi
+          git diff --cached --stat
+          git commit -m "feat(anime): add playback contract and episode route"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
+
+      - name: Collect diagnostics
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p ci-artifacts
+          {
+            echo "head=$(git rev-parse HEAD)"
+            echo "working_tree:"
+            git status --short
+            echo "gradle_version:"
+            ./gradlew --version 2>&1 || true
+            echo "java_version:"
+            java -version 2>&1 || true
+          } > ci-artifacts/environment-and-working-tree.txt
+
+      - name: Upload V1-B.1 diagnostics
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: CopyACGN-V1B1-playback-contract-diagnostics
+          path: |
+            ci-artifacts/**
+            shared/build/reports/**
+            shared/build/test-results/**
+            androidApp/build/reports/androidTests/connected/**
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Upload Android Debug APK
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: CopyACGN-Android-debug-V1B1-playback-contract
+          path: androidApp/build/outputs/apk/debug/*.apk
+          if-no-files-found: warn
+          retention-days: 14
