@@ -49,7 +49,7 @@ jobs:
           if repo not in archive.parents or not archive.is_file() or archive.suffix.lower() != ".zip":
               raise SystemExit(f"V1-B.2 update ZIP not found: {raw}")
 
-          expected = "8895edf5e215d48d3b90bb48da71380e0efc60b9ca68d5ee550e73c2c880ea8b"
+          expected = "e8fdfb71a5587887f6260083a0b5bb69599c45d06f733b40ef80c3c9a0813dca"
           actual = hashlib.sha256(archive.read_bytes()).hexdigest()
           if not hmac.compare_digest(actual, expected):
               raise SystemExit(f"ZIP SHA-256 mismatch: expected {expected}, got {actual}")
@@ -91,6 +91,7 @@ jobs:
               raise SystemExit(f"Missing V1-B.2 archive members: {sorted(required - names)}")
           manifest = json.loads((destination / "manifest.json").read_text(encoding="utf-8"))
           if manifest.get("license") != "Apache-2.0" or "access-control-bypass" not in manifest.get("scope", ""):
+
               raise SystemExit("V1-B.2 license/scope manifest validation failed")
           print(f"Validated {archive.name}; SHA-256={actual}")
           PY
