@@ -127,7 +127,7 @@ import kotlin.time.ExperimentalTime
 @Composable
 fun App(
     onOpenLocalVideos: (() -> Unit)? = null,
-    onPlayOnlineVideo: ((PlaybackSource, String, String) -> Unit)? = null,
+    onPlayOnlineVideo: ((PlaybackSource, String, String, String) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val navController = rememberNavController()
@@ -400,7 +400,7 @@ fun App(
                         isResolving = isResolvingPlayback,
                         resolutionError = playbackError,
                         canPlay = onPlayOnlineVideo != null,
-                        onPlay = { playbackSource?.let { onPlayOnlineVideo?.invoke(it, route.workTitle, route.episodeTitle) } },
+                        onPlay = { playbackSource?.let { onPlayOnlineVideo?.invoke(it, route.contentId, route.episodeId, "${route.workTitle} - ${route.episodeTitle}") } },
                         onRetry = { playbackRetry++ },
                         onBack = { navController.popBackStack() },
                     )

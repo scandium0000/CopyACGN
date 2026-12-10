@@ -1,4 +1,4 @@
-// Modified by CopyACGN V1-A (2026-12-09): launch the local-video Activity.
+// SPDX-License-Identifier: Apache-2.0
 package com.copyacgn
 
 import android.content.Intent
@@ -16,14 +16,15 @@ class MainActivity : ComponentActivity() {
         setContent {
             App(
                 onOpenLocalVideos = { startActivity(Intent(this, LocalVideoLibraryActivity::class.java)) },
-                onPlayOnlineVideo = { source, workTitle, episodeTitle ->
+                onPlayOnlineVideo = { source, contentId, episodeId, displayTitle ->
                     val headers = ArrayList<String>()
                     source.requestHeaders.forEach { (name, value) -> headers += name; headers += value }
                     startActivity(Intent(this, AnimeOnlinePlaybackActivity::class.java).apply {
                         putExtra(AnimeOnlinePlaybackActivity.EXTRA_URI, source.uri)
-                        putExtra(AnimeOnlinePlaybackActivity.EXTRA_TITLE, "$workTitle - $episodeTitle")
+                        putExtra(AnimeOnlinePlaybackActivity.EXTRA_TITLE, displayTitle)
                         putExtra(AnimeOnlinePlaybackActivity.EXTRA_PROTOCOL, source.protocol.name)
                         putExtra(AnimeOnlinePlaybackActivity.EXTRA_MIME_TYPE, source.mimeType)
+                        putExtra(AnimeOnlinePlaybackActivity.EXTRA_PROGRESS_KEY, "$contentId::$episodeId")
                         putStringArrayListExtra(AnimeOnlinePlaybackActivity.EXTRA_HEADERS, headers)
                     })
                 },
