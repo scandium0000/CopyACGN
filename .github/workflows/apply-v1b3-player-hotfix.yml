@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
-name: Apply CopyACGN V1-B.3.1 online-player startup hotfix
+name: Apply CopyACGN V1-B.3.3 online-player startup hotfix
 
 on:
   workflow_dispatch:
     inputs:
       archive_path:
-        description: Repository-relative path to the V1-B.3.1 update ZIP in the repository root
+        description: Repository-relative path to the V1-B.3.3 update ZIP in the repository root
         required: true
-        default: copyacgn-v1b3-player-hotfix.zip
+        default: copyacgn-v1b3-player-hotfix-v1b3.3.zip
         type: string
 
 permissions:
@@ -44,7 +44,7 @@ jobs:
           runner_temp = Path(os.environ["RUNNER_TEMP"]).resolve()
           raw = os.environ.get("ARCHIVE_PATH", "").strip()
           relative = PurePosixPath(raw)
-          expected_zip_sha256 = "e06ab0a65d7cce862ee381044c2c603bbf1d122cd74887eb889bbd248dae9e36"
+          expected_zip_sha256 = "aa571a08ec401470f62e247d1a7b4a909b85434242983bd58fa47a7343bc1726"
           required = {
               "README.txt",
               "apply_player_update.py",
@@ -59,11 +59,11 @@ jobs:
               raise SystemExit("archive_path must be a safe repository-relative path")
           archive = (repo / Path(*relative.parts)).resolve()
           if repo not in archive.parents or not archive.is_file() or archive.suffix.lower() != ".zip":
-              raise SystemExit(f"V1-B.3.1 update ZIP not found: {raw}")
+              raise SystemExit(f"V1-B.3.3 update ZIP not found: {raw}")
 
           actual_zip_sha256 = hashlib.sha256(archive.read_bytes()).hexdigest()
           if not hmac.compare_digest(actual_zip_sha256, expected_zip_sha256):
-              raise SystemExit(f"V1-B.3.1 ZIP SHA-256 mismatch: expected {expected_zip_sha256}, got {actual_zip_sha256}")
+              raise SystemExit(f"V1-B.3.3 ZIP SHA-256 mismatch: expected {expected_zip_sha256}, got {actual_zip_sha256}")
 
           destination = runner_temp / "copyacgn-v1b3-player-hotfix"
           shutil.rmtree(destination, ignore_errors=True)
@@ -72,9 +72,9 @@ jobs:
           with ZipFile(archive) as zf:
               bad = zf.testzip()
               if bad:
-                  raise SystemExit(f"V1-B.3.1 ZIP integrity check failed: {bad}")
+                  raise SystemExit(f"V1-B.3.3 ZIP integrity check failed: {bad}")
               if len(zf.infolist()) != len(required):
-                  raise SystemExit("V1-B.3.1 ZIP contains an unexpected number of entries")
+                  raise SystemExit("V1-B.3.3 ZIP contains an unexpected number of entries")
               for info in zf.infolist():
                   name = info.filename
                   member = PurePosixPath(name)
@@ -91,23 +91,23 @@ jobs:
               raise SystemExit(f"Missing ZIP members: {sorted(required - seen)}")
 
           manifest = json.loads((destination / "manifest.json").read_text(encoding="utf-8"))
-          if manifest.get("project") != "CopyACGN" or manifest.get("version") != "V1-B.3.1":
-              raise SystemExit("V1-B.3.1 manifest identity is invalid")
+          if manifest.get("project") != "CopyACGN" or manifest.get("version") != "V1-B.3.3":
+              raise SystemExit("V1-B.3.3 manifest identity is invalid")
           if manifest.get("license") != "Apache-2.0" or "no-danmaku" not in manifest.get("scope", ""):
-              raise SystemExit("V1-B.3.1 license/scope validation failed")
+              raise SystemExit("V1-B.3.3 license/scope validation failed")
           if set(manifest.get("files", [])) != required - {"README.txt", "apply_player_update.py", "manifest.json"}:
-              raise SystemExit("V1-B.3.1 manifest file list does not match the ZIP")
+              raise SystemExit("V1-B.3.3 manifest file list does not match the ZIP")
           for relative_name, expected in manifest.get("sha256", {}).items():
               actual = hashlib.sha256((destination / relative_name).read_bytes()).hexdigest()
               if not hmac.compare_digest(actual, expected):
-                  raise SystemExit(f"V1-B.3.1 file SHA-256 mismatch: {relative_name}")
+                  raise SystemExit(f"V1-B.3.3 file SHA-256 mismatch: {relative_name}")
 
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
               env.write(f"PLAYER_UPDATE_DIR={destination}\n")
           print(f"Validated {archive.name}; SHA-256={actual_zip_sha256}")
           PY
 
-      - name: Apply V1-B.3.1 player hotfix
+      - name: Apply V1-B.3.3 player hotfix
         shell: bash
         run: |
           set -euo pipefail
@@ -135,6 +135,14 @@ jobs:
           grep -Fq 'PlaybackParameters(speed)' "$player"
           grep -Fq 'savePlaybackProgress()' "$player"
           grep -Fq 'PLAYER_SURFACE_CONTENT_DESCRIPTION' "$player"
+          python3 - <<'PY_CHECK'
+          from pathlib import Path
+          source = Path("androidApp/src/main/kotlin/com/copyacgn/media/online/AnimeOnlinePlaybackActivity.kt").read_text()
+          on_create = source.split("override fun onCreate(", 1)[1].split("override fun onStart()", 1)[0]
+          assert on_create.index("setContentView(") < on_create.index("enterImmersiveMode()"), \"Immersive mode must be applied only after setContentView initializes DecorView\"
+          assert on_create.count("enterImmersiveMode()") == 1, \"Unexpected early immersive-mode call in onCreate\"
+          print("Immersive-mode call is ordered after setContentView.")
+          PY_CHECK
           if grep -Eq 'ComponentActivity|androidx\.compose|AndroidView|setContent[[:space:]]*\{' "$player"; then
             echo "The online player must not use the Compose Activity host in this hotfix."
             exit 1
@@ -185,7 +193,7 @@ jobs:
           status=${PIPESTATUS[0]}
           set -e
           if [ "$status" -ne 0 ]; then
-            echo "::error title=V1-B.3.1 build failed::See ci-artifacts/gradle-verification.log"
+            echo "::error title=V1-B.3.3 build failed::See ci-artifacts/gradle-verification.log"
             exit "$status"
           fi
 
@@ -236,7 +244,7 @@ jobs:
             docs/V1_B3_PLAYER_HOTFIX.md
           git diff --cached --check
           if git diff --cached --quiet; then
-            echo "No V1-B.3.1 player hotfix changes were staged"
+            echo "No V1-B.3.3 player hotfix changes were staged"
             exit 1
           fi
           git diff --cached --stat
@@ -247,7 +255,7 @@ jobs:
             git fetch origin "+refs/heads/${GITHUB_REF_NAME}:refs/remotes/origin/${GITHUB_REF_NAME}"
             git rebase "origin/${GITHUB_REF_NAME}"
             if git push origin "HEAD:${GITHUB_REF_NAME}"; then
-              echo "Verified V1-B.3.1 player hotfix pushed successfully."
+              echo "Verified V1-B.3.3 player hotfix pushed successfully."
               exit 0
             fi
             if [ "$attempt" -eq 3 ]; then
@@ -262,7 +270,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: CopyACGN-Android-debug-V1-B3-1-hotfix
+          name: CopyACGN-Android-debug-V1-B3-2-hotfix
           path: androidApp/build/outputs/apk/debug/*.apk
           if-no-files-found: warn
           retention-days: 14
@@ -271,7 +279,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: CopyACGN-V1-B3-1-player-hotfix-diagnostics
+          name: CopyACGN-V1-B3-2-player-hotfix-diagnostics
           path: |
             ci-artifacts/**
             androidApp/build/reports/**
