@@ -230,7 +230,25 @@ jobs:
           fi
           git diff --cached --stat
           git commit -m "feat(player): improve online playback experience"
-          git push origin "HEAD:${GITHUB_REF_NAME}"
+
+          # The repository may receive a phone/browser upload while this job is
+          # building. Rebase the verified player commit onto the latest main
+          # before pushing; retry if another commit lands during the push window.
+          for attempt in 1 2 3; do
+            echo "Synchronizing with origin/${GITHUB_REF_NAME} (attempt ${attempt}/3)"
+            git fetch origin "+refs/heads/${GITHUB_REF_NAME}:refs/remotes/origin/${GITHUB_REF_NAME}"
+            git rebase "origin/${GITHUB_REF_NAME}"
+            if git push origin "HEAD:${GITHUB_REF_NAME}"; then
+              echo "Verified V1-B.3 player update pushed successfully."
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "::error title=Could not push verified player update::Remote branch kept moving; rerun the workflow after the latest upload finishes."
+              exit 1
+            fi
+            echo "Remote branch moved during push; fetching and rebasing again."
+            sleep 2
+          done
 
       - name: Upload Android Debug APK
         if: always()
