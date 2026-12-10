@@ -10,9 +10,14 @@ on:
         default: copyacgn-v1b4-complete.zip
         type: string
       hotfix_archive_path:
-        description: Repository-relative path to the latest V1-B.4 hotfix ZIP
+        description: Repository-relative path to the V1-B.4.2 test compatibility hotfix ZIP
         required: true
         default: copyacgn-v1b4.2-hotfix.zip
+        type: string
+      hotfix43_archive_path:
+        description: Repository-relative path to the V1-B.4.3 Media3 visibility hotfix ZIP
+        required: true
+        default: copyacgn-v1b4.3-hotfix.zip
         type: string
 
 permissions:
@@ -24,7 +29,7 @@ concurrency:
 
 jobs:
   apply-test-and-commit:
-    name: Apply V1-B.4 and latest hotfix, verify, and commit
+    name: Apply V1-B.4, V1-B.4.2, and V1-B.4.3, verify, and commit
     runs-on: ubuntu-latest
     timeout-minutes: 90
 
@@ -43,11 +48,12 @@ jobs:
           cp .github/workflows/apply-v1b4.yml "$RUNNER_TEMP/apply-v1b4-consolidated.yml"
           echo "V1B4_WORKFLOW_BACKUP=$RUNNER_TEMP/apply-v1b4-consolidated.yml" >> "$GITHUB_ENV"
 
-      - name: Safely extract both update ZIP archives
+      - name: Safely extract the base update and both hotfix ZIP archives
         shell: bash
         env:
           BASE_ARCHIVE_PATH: ${{ inputs.base_archive_path }}
           HOTFIX_ARCHIVE_PATH: ${{ inputs.hotfix_archive_path }}
+          HOTFIX43_ARCHIVE_PATH: ${{ inputs.hotfix43_archive_path }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -112,13 +118,17 @@ jobs:
 
           base_dir = temp / "copyacgn-v1b4-base"
           hotfix_dir = temp / "copyacgn-v1b4-2-hotfix"
+          hotfix43_dir = temp / "copyacgn-v1b4-3-hotfix"
           safe_extract(os.environ["BASE_ARCHIVE_PATH"], base_dir)
           safe_extract(os.environ["HOTFIX_ARCHIVE_PATH"], hotfix_dir)
+          safe_extract(os.environ["HOTFIX43_ARCHIVE_PATH"], hotfix43_dir)
 
           required = {
               "base update script": base_dir / "apply-v1b4.py",
-              "hotfix update script": hotfix_dir / "apply-v1b4.2.py",
-              "hotfix checksum manifest": hotfix_dir / "SHA256SUMS.txt",
+              "V1-B.4.2 hotfix script": hotfix_dir / "apply-v1b4.2.py",
+              "V1-B.4.2 checksum manifest": hotfix_dir / "SHA256SUMS.txt",
+              "V1-B.4.3 hotfix script": hotfix43_dir / "apply-v1b4.3.py",
+              "V1-B.4.3 checksum manifest": hotfix43_dir / "SHA256SUMS.txt",
           }
           missing = [label for label, path in required.items() if not path.is_file()]
           if missing:
@@ -127,6 +137,7 @@ jobs:
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
               env.write(f"V1B4_DIR={base_dir}\n")
               env.write(f"V1B42_DIR={hotfix_dir}\n")
+              env.write(f"V1B43_DIR={hotfix43_dir}\n")
           PY
 
       - name: Verify and apply original V1-B.4 player upgrade
@@ -152,6 +163,17 @@ jobs:
             "$GITHUB_WORKSPACE/.github/workflows/apply-v1b4.yml"
           git diff --check
 
+      - name: Apply V1-B.4.3 Media3 initial visibility synchronization fix
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m py_compile "$V1B43_DIR/apply-v1b4.3.py"
+          cd "$V1B43_DIR"
+          sha256sum --check SHA256SUMS.txt
+          python3 "$V1B43_DIR/apply-v1b4.3.py" --repo "$GITHUB_WORKSPACE"
+          cd "$GITHUB_WORKSPACE"
+          git diff --check
+
       - name: Verify player and Android test invariants
         shell: bash
         run: |
@@ -173,12 +195,21 @@ jobs:
           player = player_path.read_text(encoding="utf-8")
           test = test_path.read_text(encoding="utf-8")
           gradle = gradle_path.read_text(encoding="utf-8")
+          on_create = player.split("override fun onCreate(", 1)[1].split("override fun onStart(", 1)[0] if "override fun onCreate(" in player else ""
 
           checks = {
               "native Activity": "class AnimeOnlinePlaybackActivity : Activity()" in player,
               "Media3 PlayerView": "PlayerView(this)" in player,
               "HLS source": "HlsMediaSource.Factory(httpFactory)" in player,
               "controller listener": "setControllerVisibilityListener" in player,
+              "initial controller-state sync": (
+                  "currentPlayerView.isControllerFullyVisible" in on_create
+                  and "onControllerVisibilityChanged(currentPlayerView.isControllerFullyVisible)" in on_create
+              ),
+              "initial sync occurs after content attachment": (
+                  "setContentView(" in on_create
+                  and on_create.find("currentPlayerView.isControllerFullyVisible") > on_create.find("setContentView(")
+              ),
               "playback-start callback": "onPlaybackStarted(attempt.id)" in player,
               "playback-failure callback": "onPlaybackFailed(attempt.id, message)" in player,
               "DecorView insets": "decorView.windowInsetsController" in player,
@@ -208,7 +239,7 @@ jobs:
               print(f"{'PASS' if ok else 'FAIL'}: {name}")
           failed = [name for name, ok in checks.items() if not ok]
           if failed:
-              raise SystemExit("V1-B.4.2 invariant checks failed: " + ", ".join(failed))
+              raise SystemExit("V1-B.4.3 invariant checks failed: " + ", ".join(failed))
           PY
 
       - name: Set up JDK 21
@@ -254,7 +285,7 @@ jobs:
           status=${PIPESTATUS[0]}
           set -e
           if [ "$status" -ne 0 ]; then
-            echo "::error title=V1-B.4.2 verification failed::No source changes will be committed."
+            echo "::error title=V1-B.4.3 verification failed::No source changes will be committed."
             exit "$status"
           fi
 
@@ -288,6 +319,7 @@ jobs:
         env:
           BASE_ARCHIVE_PATH: ${{ inputs.base_archive_path }}
           HOTFIX_ARCHIVE_PATH: ${{ inputs.hotfix_archive_path }}
+          HOTFIX43_ARCHIVE_PATH: ${{ inputs.hotfix43_archive_path }}
         run: |
           set -euo pipefail
           test "$GITHUB_REF_NAME" = "main"
@@ -299,6 +331,7 @@ jobs:
           git rm -f --ignore-unmatch -- \
             "$BASE_ARCHIVE_PATH" \
             "$HOTFIX_ARCHIVE_PATH" \
+            "$HOTFIX43_ARCHIVE_PATH" \
             .github/workflows/apply-v1b4.1-hotfix.yml \
             .github/workflows/apply-v1b4.2-hotfix.yml \
             copyacgn-v1b4.1-hotfix.zip
@@ -312,11 +345,11 @@ jobs:
 
           git diff --cached --check
           if git diff --cached --quiet; then
-            echo "No V1-B.4.2 changes were staged"
+            echo "No V1-B.4.3 changes were staged"
             exit 1
           fi
           git diff --cached --stat
-          git commit -m "fix(player): finalize V1-B.4.2 Android test compatibility"
+          git commit -m "fix(player): synchronize initial Media3 controller visibility"
 
           for attempt in 1 2 3; do
             git fetch origin "+refs/heads/main:refs/remotes/origin/main"
@@ -335,7 +368,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: CopyACGN-Android-debug-V1-B4
+          name: CopyACGN-Android-debug-V1-B4.3
           path: androidApp/build/outputs/apk/debug/*.apk
           if-no-files-found: warn
           retention-days: 14
@@ -344,7 +377,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: CopyACGN-V1-B4-verification-diagnostics
+          name: CopyACGN-V1-B4.3-verification-diagnostics
           path: |
             ci-artifacts/**
             androidApp/build/reports/**
