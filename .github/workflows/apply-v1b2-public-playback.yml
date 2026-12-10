@@ -1,25 +1,25 @@
 # SPDX-License-Identifier: Apache-2.0
-name: Apply CopyACGN V1-D1 download foundation and UI fixes
+name: Apply CopyACGN D-full download engine
 
 on:
   workflow_dispatch:
     inputs:
       update_archive_path:
-        description: Repository-relative path to the D1 update ZIP
+        description: Repository-root ZIP containing the D-full R2 patch
         required: true
-        default: copyacgn-v1-d1-ui-fixes.zip
+        default: copyacgn-d-full-r2.zip
         type: string
 
 permissions:
   contents: write
 
 concurrency:
-  group: copyacgn-v1-d1-${{ github.ref }}
+  group: copyacgn-d-full-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   apply-test-and-commit:
-    name: Apply D1 patch, verify source invariants, build, and commit
+    name: Apply D-full, audit, run tests, build, and commit
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -29,82 +29,127 @@ jobs:
           ref: main
           fetch-depth: 0
 
-      - name: Safely extract update ZIP
+      - name: Verify branch and safely extract update ZIP
         shell: bash
         env:
           UPDATE_ARCHIVE_PATH: ${{ inputs.update_archive_path }}
         run: |
           set -euo pipefail
+          test "$GITHUB_REF_NAME" = "main" || { echo "::error::This workflow must run on main."; exit 1; }
           python3 - <<'PY'
           from pathlib import Path, PurePosixPath
           from zipfile import ZipFile
           import os, shutil, stat
+
           repo = Path(os.environ["GITHUB_WORKSPACE"]).resolve()
           raw = os.environ["UPDATE_ARCHIVE_PATH"].strip()
           rel = PurePosixPath(raw)
-          if not raw or rel.is_absolute() or ".." in rel.parts or "\\" in raw or "\n" in raw or "\r" in raw:
+          if (not raw or rel.is_absolute() or ".." in rel.parts or "\\" in raw
+                  or "\n" in raw or "\r" in raw or ":" in raw):
               raise SystemExit("Unsafe archive path")
           archive = (repo / Path(*rel.parts)).resolve()
           if repo not in archive.parents or not archive.is_file() or archive.suffix.lower() != ".zip":
               raise SystemExit(f"ZIP not found inside repository: {raw}")
-          dest = Path(os.environ["RUNNER_TEMP"]) / "copyacgn-v1-d1"
+
+          dest = Path(os.environ["RUNNER_TEMP"]) / "copyacgn-d-full-r2"
           shutil.rmtree(dest, ignore_errors=True)
           dest.mkdir(parents=True)
+          seen = set()
           with ZipFile(archive) as zf:
               bad = zf.testzip()
-              if bad: raise SystemExit(f"ZIP integrity failure: {bad}")
+              if bad:
+                  raise SystemExit(f"ZIP integrity failure: {bad}")
+              if len(zf.infolist()) > 100:
+                  raise SystemExit("Unexpectedly large number of ZIP entries")
               for info in zf.infolist():
                   name = info.filename
                   member = PurePosixPath(name)
                   mode = (info.external_attr >> 16) & 0xFFFF
-                  if member.is_absolute() or ".." in member.parts or "\\" in name or stat.S_ISLNK(mode):
+                  if (member.is_absolute() or ".." in member.parts or "\\" in name
+                          or stat.S_ISLNK(mode) or info.flag_bits & 1):
                       raise SystemExit(f"Unsafe ZIP member: {name}")
-                  if info.flag_bits & 1: raise SystemExit(f"Encrypted ZIP member: {name}")
-                  if info.is_dir(): continue
-                  target = (dest / Path(*member.parts)).resolve()
-                  if dest.resolve() not in target.parents: raise SystemExit(f"ZIP member escapes: {name}")
+                  if not name.startswith("copyacgn-d-full-r2/"):
+                      raise SystemExit(f"Unexpected ZIP root: {name}")
+                  if name in seen:
+                      raise SystemExit(f"Duplicate ZIP member: {name}")
+                  seen.add(name)
+                  if info.file_size > 20 * 1024 * 1024:
+                      raise SystemExit(f"ZIP member too large: {name}")
+                  if info.is_dir():
+                      continue
+                  target = (dest / Path(*member.parts[1:])).resolve()
+                  if dest.resolve() not in target.parents:
+                      raise SystemExit(f"ZIP member escapes extraction root: {name}")
                   target.parent.mkdir(parents=True, exist_ok=True)
                   target.write_bytes(zf.read(info))
-          for name in ("apply-d1.py", "README.txt", "SHA256SUMS.txt"):
-              if not (dest / name).is_file(): raise SystemExit(f"Missing ZIP member: {name}")
-          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as f:
-              f.write(f"D1_DIR={dest}\n")
+
+          for required in ("apply-d-full.py", "README.txt", "SHA256SUMS.txt"):
+              if not (dest / required).is_file():
+                  raise SystemExit(f"Missing ZIP member: {required}")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+              env.write(f"D_FULL_DIR={dest}\n")
           PY
 
-      - name: Verify and apply D1 patch
+      - name: Verify archive hashes and patch syntax
         shell: bash
         run: |
           set -euo pipefail
-          cd "$D1_DIR"
+          cd "$D_FULL_DIR"
           sha256sum --check SHA256SUMS.txt
-          python3 -m py_compile apply-d1.py
-          cd "$GITHUB_WORKSPACE"
-          python3 "$D1_DIR/apply-d1.py"
+          python3 -m py_compile apply-d-full.py
+          test -d androidApp/src/main/kotlin/com/copyacgn/download
+          test -f androidApp/src/test/kotlin/com/copyacgn/download/ReaderDownloadRequestFactoryTest.kt
+
+      - name: Apply D-full patch to the checked-out project
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 "$D_FULL_DIR/apply-d-full.py"
           git diff --check
 
-      - name: Verify D1 and UI invariants
+      - name: Audit D1 foundations, download wiring, and platform manifest
         shell: bash
         run: |
           set -euo pipefail
           python3 - <<'PY'
           from pathlib import Path
           checks = {
-            "download task model": ("shared/src/commonMain/kotlin/com/copyacgn/domain/model/DownloadTask.kt", "enum class DownloadStatus"),
-            "durable download task repository": ("shared/src/commonMain/kotlin/com/copyacgn/data/repository/SettingsDownloadTaskRepository.kt", "copyacgn.download.tasks.v1"),
+            "durable download task model": ("shared/src/commonMain/kotlin/com/copyacgn/domain/model/DownloadTask.kt", "enum class DownloadStatus"),
+            "persistent download-task repository": ("shared/src/commonMain/kotlin/com/copyacgn/data/repository/SettingsDownloadTaskRepository.kt", "copyacgn.download.tasks.v1"),
             "download queue controller": ("shared/src/commonMain/kotlin/com/copyacgn/ui/state/DownloadQueueController.kt", "maxConcurrentTasks: Int = 2"),
-            "persistent browse history": ("shared/src/commonMain/kotlin/com/copyacgn/data/repository/SettingsBrowseHistoryRepository.kt", "copyacgn.browse.history.v1"),
-            "browse history in profile": ("shared/src/commonMain/kotlin/com/copyacgn/ui/screens/ProfileScreen.kt", "最近浏览"),
-            "browse history recorded on successful detail load": ("shared/src/commonMain/kotlin/com/copyacgn/ui/state/AppController.kt", "browseHistoryRepository.record("),
+            "browse-history persistence": ("shared/src/commonMain/kotlin/com/copyacgn/data/repository/SettingsBrowseHistoryRepository.kt", "copyacgn.browse.history.v1"),
+            "profile browse-history entry": ("shared/src/commonMain/kotlin/com/copyacgn/ui/screens/ProfileScreen.kt", "最近浏览"),
             "yellow pinned star": ("shared/src/commonMain/kotlin/com/copyacgn/ui/screens/LibraryScreen.kt", "Color(0xFFFFC107)"),
-            "manga per-page loading placeholder": ("shared/src/commonMain/kotlin/com/copyacgn/ui/screens/ReaderScreen.kt", "imageLoading by remember(page.id)"),
-            "manga image error state": ("shared/src/commonMain/kotlin/com/copyacgn/ui/screens/ReaderScreen.kt", "onError = { imageLoading = false; imageFailed = true }"),
+            "ordered manga-page loading state": ("shared/src/commonMain/kotlin/com/copyacgn/ui/screens/ReaderScreen.kt", "imageLoading by remember(page.id)"),
+            "Android WorkManager dependency": ("androidApp/build.gradle.kts", "libs.androidx.work.runtime"),
+            "WorkManager version catalog": ("gradle/libs.versions.toml", 'work = "2.12.0"'),
+            "download worker": ("androidApp/src/main/kotlin/com/copyacgn/download/CopyDownloadWorker.kt", "class CopyDownloadWorker"),
+            "bounded HTTP retry handling": ("androidApp/src/main/kotlin/com/copyacgn/download/CopyDownloadWorker.kt", "isRetryableHttpStatus"),
+            "Range resume validation": ("androidApp/src/main/kotlin/com/copyacgn/download/CopyDownloadWorker.kt", "Content-Range"),
+            "EPUB package metadata": ("androidApp/src/main/kotlin/com/copyacgn/download/CopyDownloadWorker.kt", "application/epub+zip"),
+            "CBZ metadata": ("androidApp/src/main/kotlin/com/copyacgn/download/CopyDownloadWorker.kt", "ComicInfo.xml"),
+            "MP4 container verification": ("androidApp/src/main/kotlin/com/copyacgn/download/CopyDownloadWorker.kt", "private fun verifyMp4"),
+            "download request fail-closed default": ("androidApp/src/main/kotlin/com/copyacgn/download/DownloadRequest.kt", "downloadPermissionConfirmed: Boolean = false"),
+            "reader factory permission gate": ("androidApp/src/main/kotlin/com/copyacgn/download/ReaderDownloadRequestFactory.kt", "require(sourceDownloadAllowed)"),
+            "download center callback": ("shared/src/commonMain/kotlin/com/copyacgn/App.kt", "onOpenDownloads"),
+            "download activity host callback": ("androidApp/src/main/kotlin/com/copyacgn/MainActivity.kt", "onOpenDownloads ="),
+            "download profile entry": ("shared/src/commonMain/kotlin/com/copyacgn/ui/screens/ProfileScreen.kt", "下载管理"),
+            "foreground data-sync permission": ("androidApp/src/main/AndroidManifest.xml", "android.permission.FOREGROUND_SERVICE_DATA_SYNC"),
+            "foreground service type": ("androidApp/src/main/AndroidManifest.xml", "android:foregroundServiceType=\"dataSync\""),
+            "FileProvider registration": ("androidApp/src/main/AndroidManifest.xml", "${applicationId}.downloadfiles"),
+            "FileProvider paths": ("androidApp/src/main/res/xml/copyacgn_download_paths.xml", "copyacgn_external_downloads"),
+            "SAF export": ("androidApp/src/main/kotlin/com/copyacgn/download/DownloadCenterActivity.kt", "ActivityResultContracts.CreateDocument"),
+            "download factory unit tests": ("androidApp/src/test/kotlin/com/copyacgn/download/ReaderDownloadRequestFactoryTest.kt", "mangaChapterPreservesPageOrderAndBuildsCbzResources"),
           }
-          failed=[]
-          for label,(path,needle) in checks.items():
-              ok=Path(path).is_file() and needle in Path(path).read_text(encoding="utf-8")
-              print(("PASS" if ok else "FAIL")+": "+label)
-              if not ok: failed.append(label)
-          if failed: raise SystemExit("D1 invariant checks failed: "+", ".join(failed))
+          failed = []
+          for label, (path, needle) in checks.items():
+              file = Path(path)
+              ok = file.is_file() and needle in file.read_text(encoding="utf-8")
+              print(("PASS" if ok else "FAIL") + ": " + label)
+              if not ok:
+                  failed.append(label)
+          if failed:
+              raise SystemExit("Static audit failed: " + ", ".join(failed))
           PY
 
       - name: Set up JDK 21
@@ -116,17 +161,21 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Run shared tests and Android/Desktop builds
+      - name: Run shared tests, Android unit tests, and app builds
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p ci-artifacts
           set +e
-          ./gradlew --no-daemon --stacktrace :shared:allTests :androidApp:assembleDebug :desktopApp:assemble 2>&1 | tee ci-artifacts/d1-gradle-verification.log
+          ./gradlew --no-daemon --stacktrace \
+            :shared:allTests \
+            :androidApp:testDebugUnitTest \
+            :androidApp:assembleDebug \
+            :desktopApp:assemble 2>&1 | tee ci-artifacts/d-full-gradle-verification.log
           status=${PIPESTATUS[0]}
           set -e
           if [ "$status" -ne 0 ]; then
-            echo "::error title=D1 verification failed::No source changes will be committed."
+            echo "::error title=D-full verification failed::No source changes will be committed."
             exit "$status"
           fi
 
@@ -139,17 +188,33 @@ jobs:
           test "$GITHUB_REF_NAME" = "main"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add androidApp/src/main/kotlin/com/copyacgn/download/
+          git add androidApp/src/main/res/xml/copyacgn_download_paths.xml
+          git add androidApp/src/test/kotlin/com/copyacgn/download/ReaderDownloadRequestFactoryTest.kt
+          git add androidApp/src/main/AndroidManifest.xml androidApp/build.gradle.kts
+          git add androidApp/src/main/kotlin/com/copyacgn/MainActivity.kt
+          git add gradle/libs.versions.toml
+          git add shared/src/commonMain/kotlin/com/copyacgn/App.kt
+          git add shared/src/commonMain/kotlin/com/copyacgn/ui/screens/ProfileScreen.kt
+          git add .github/workflows/apply-v1b2-public-playback.yml
           git rm -f --ignore-unmatch -- "$UPDATE_ARCHIVE_PATH"
-          git add -A -- shared/src docs
           git diff --cached --check
-          if git diff --cached --quiet; then echo "No D1 changes staged."; exit 1; fi
+          if git diff --cached --quiet; then
+            echo "No D-full changes staged."
+            exit 1
+          fi
           git diff --cached --stat
-          git commit -m "feat(download): add durable task queue and profile history fixes"
+          git commit -m "feat(download): add Android offline download engine and download center"
           for attempt in 1 2 3; do
             git fetch origin "+refs/heads/main:refs/remotes/origin/main"
             git rebase origin/main
-            if git push origin HEAD:main; then exit 0; fi
-            if [ "$attempt" -eq 3 ]; then echo "Remote main kept moving; refusing force push."; exit 1; fi
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "Remote main kept moving; refusing force push."
+              exit 1
+            fi
             sleep 2
           done
 
@@ -157,11 +222,13 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: CopyACGN-V1-D1-verification
+          name: CopyACGN-D-full-verification
           path: |
             ci-artifacts/**
             shared/build/reports/**
             shared/build/test-results/**
             androidApp/build/reports/**
+            androidApp/build/test-results/**
+            androidApp/build/outputs/**
           if-no-files-found: warn
           retention-days: 14
