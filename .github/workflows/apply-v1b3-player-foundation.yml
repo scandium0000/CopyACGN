@@ -1,0 +1,256 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Apply CopyACGN V1-B.3 online player foundation
+
+on:
+  workflow_dispatch:
+    inputs:
+      archive_path:
+        description: Repository-relative path to the V1-B.3 update ZIP in the repository root
+        required: true
+        default: copyacgn-v1b3-player-foundation.zip
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: copyacgn-v1b3-player-foundation-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  apply-and-verify:
+    name: Apply player update and verify Android, shared tests and Desktop
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+
+    steps:
+      - name: Check out CopyACGN
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Validate update ZIP and manifest
+        id: validate
+        shell: bash
+        env:
+          ARCHIVE_PATH: ${{ inputs.archive_path }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path, PurePosixPath
+          from zipfile import ZipFile
+          import hashlib, hmac, json, os, shutil, stat
+
+          repo = Path(os.environ["GITHUB_WORKSPACE"]).resolve()
+          runner_temp = Path(os.environ["RUNNER_TEMP"]).resolve()
+          raw = os.environ.get("ARCHIVE_PATH", "").strip()
+          relative = PurePosixPath(raw)
+          expected_zip_sha256 = "ed8d22ff9bb19e2c35c945f5c95e1667d8f223bf4a23e7f6c57cecefa5add614"
+          required = {
+              "README.txt",
+              "apply_player_update.py",
+              "docs/V1_B3_PLAYER_FOUNDATION.md",
+              "manifest.json",
+              "src/AndroidManifest.xml",
+              "src/AnimeOnlinePlaybackActivity.kt",
+              "src/MainActivity.kt",
+          }
+
+          if not raw or relative.is_absolute() or ".." in relative.parts or "\\" in raw:
+              raise SystemExit("archive_path must be a safe repository-relative path")
+          archive = (repo / Path(*relative.parts)).resolve()
+          if repo not in archive.parents or not archive.is_file() or archive.suffix.lower() != ".zip":
+              raise SystemExit(f"V1-B.3 update ZIP not found: {raw}")
+
+          actual_zip_sha256 = hashlib.sha256(archive.read_bytes()).hexdigest()
+          if not hmac.compare_digest(actual_zip_sha256, expected_zip_sha256):
+              raise SystemExit(f"V1-B.3 ZIP SHA-256 mismatch: expected {expected_zip_sha256}, got {actual_zip_sha256}")
+
+          destination = runner_temp / "copyacgn-v1b3-player-foundation"
+          shutil.rmtree(destination, ignore_errors=True)
+          destination.mkdir(parents=True, exist_ok=True)
+          seen = set()
+          with ZipFile(archive) as zf:
+              bad = zf.testzip()
+              if bad:
+                  raise SystemExit(f"V1-B.3 ZIP integrity check failed: {bad}")
+              if len(zf.infolist()) != len(required):
+                  raise SystemExit("V1-B.3 ZIP contains an unexpected number of entries")
+              for info in zf.infolist():
+                  name = info.filename
+                  member = PurePosixPath(name)
+                  mode = (info.external_attr >> 16) & 0xFFFF
+                  if member.is_absolute() or ".." in member.parts or "\\" in name or stat.S_ISLNK(mode):
+                      raise SystemExit(f"Unsafe ZIP member: {name}")
+                  if info.is_dir() or info.flag_bits & 1 or name in seen or name not in required:
+                      raise SystemExit(f"Unexpected ZIP member: {name}")
+                  seen.add(name)
+                  target = destination / name
+                  target.parent.mkdir(parents=True, exist_ok=True)
+                  target.write_bytes(zf.read(info))
+          if seen != required:
+              raise SystemExit(f"Missing ZIP members: {sorted(required - seen)}")
+
+          manifest = json.loads((destination / "manifest.json").read_text(encoding="utf-8"))
+          if manifest.get("project") != "CopyACGN" or manifest.get("version") != "V1-B.3":
+              raise SystemExit("V1-B.3 manifest identity is invalid")
+          if manifest.get("license") != "Apache-2.0" or "no-danmaku" not in manifest.get("scope", ""):
+              raise SystemExit("V1-B.3 license/scope validation failed")
+          if set(manifest.get("files", [])) != required - {"manifest.json"}:
+              raise SystemExit("V1-B.3 manifest file list does not match the ZIP")
+          for relative_name, expected in manifest.get("sha256", {}).items():
+              actual = hashlib.sha256((destination / relative_name).read_bytes()).hexdigest()
+              if not hmac.compare_digest(actual, expected):
+                  raise SystemExit(f"V1-B.3 file SHA-256 mismatch: {relative_name}")
+
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+              env.write(f"PLAYER_UPDATE_DIR={destination}\n")
+          print(f"Validated {archive.name}; SHA-256={actual_zip_sha256}")
+          PY
+
+      - name: Apply V1-B.3 player update
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 "$PLAYER_UPDATE_DIR/apply_player_update.py" \
+            --repo "$GITHUB_WORKSPACE" \
+            --source-root "$PLAYER_UPDATE_DIR"
+          python3 -m py_compile "$PLAYER_UPDATE_DIR/apply_player_update.py"
+          git diff --check
+
+      - name: Verify the scoped player changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+
+          app = Path("shared/src/commonMain/kotlin/com/copyacgn/App.kt").read_text(encoding="utf-8")
+          main = Path("androidApp/src/main/kotlin/com/copyacgn/MainActivity.kt").read_text(encoding="utf-8")
+          player = Path("androidApp/src/main/kotlin/com/copyacgn/media/online/AnimeOnlinePlaybackActivity.kt").read_text(encoding="utf-8")
+          manifest = Path("androidApp/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
+          resolver = Path("shared/src/commonMain/kotlin/com/copyacgn/data/provider/anime/DirectMediaSourceParser.kt").read_text(encoding="utf-8")
+
+          required_app = (
+              "onPlayOnlineVideo: ((PlaybackSource, String, String, String) -> Unit)? = null,",
+              'onPlayOnlineVideo?.invoke(it, route.contentId, route.episodeId, "${route.workTitle} - ${route.episodeTitle}")',
+          )
+          required_player = (
+              "SCREEN_ORIENTATION_SENSOR_LANDSCAPE",
+              "setSeekBackIncrementMs(SEEK_INCREMENT_MS)",
+              "setSeekForwardIncrementMs(SEEK_INCREMENT_MS)",
+              "PlaybackParameters(safeSpeed)",
+              "PROGRESS_SAVE_INTERVAL_MS",
+              "loadSavedPosition()",
+              "savePlaybackProgress()",
+              "toFriendlyPlaybackMessage()",
+              "EXTRA_PROGRESS_KEY",
+          )
+          for marker in required_app:
+              if marker not in app:
+                  raise SystemExit(f"App playback callback update is missing: {marker}")
+          for marker in required_player:
+              if marker not in player:
+                  raise SystemExit(f"Online player capability is missing: {marker}")
+          if "sensorLandscape" not in manifest:
+              raise SystemExit("Online player Activity must be declared sensorLandscape")
+          if "source.requestHeaders" not in main or "EXTRA_PROGRESS_KEY" not in main:
+              raise SystemExit("MainActivity must forward media headers and the progress identity")
+          if "customHls" not in resolver or "m4s" not in resolver:
+              raise SystemExit("Existing Sakura media resolver markers are missing")
+          print("Player controls, speed, progress persistence, immersive orientation and Sakura resolver boundary verified")
+          PY
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Install Android SDK Platform 37.2
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$SDK_ROOT" ]; then
+            echo "Android SDK environment is missing"
+            exit 1
+          fi
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          LICENSE_INPUT="$(printf 'y\n%.0s' {1..30})"
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses <<< "$LICENSE_INPUT"
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platforms;android-37.2"
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "build-tools;37.0.0" || true
+
+      - name: Run shared tests and Android/Desktop builds
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p ci-artifacts
+          set +e
+          ./gradlew --no-daemon --stacktrace --warning-mode all \
+            :shared:allTests \
+            :androidApp:assembleDebug \
+            :desktopApp:assemble \
+            2>&1 | tee ci-artifacts/gradle-verification.log
+          status=${PIPESTATUS[0]}
+          set -e
+          if [ "$status" -ne 0 ]; then
+            echo "::error title=V1-B.3 player build failed::See ci-artifacts/gradle-verification.log"
+            exit "$status"
+          fi
+
+      - name: Commit and push verified player update
+        shell: bash
+        env:
+          ARCHIVE_PATH: ${{ inputs.archive_path }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF_NAME" != "main" ]; then
+            echo "Run this workflow on the main branch so the verified update lands in the intended branch."
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          rm -- "$GITHUB_WORKSPACE/$ARCHIVE_PATH"
+          git add -A -- \
+            "$ARCHIVE_PATH" \
+            androidApp/src/main/AndroidManifest.xml \
+            androidApp/src/main/kotlin/com/copyacgn/MainActivity.kt \
+            androidApp/src/main/kotlin/com/copyacgn/media/online/AnimeOnlinePlaybackActivity.kt \
+            shared/src/commonMain/kotlin/com/copyacgn/App.kt \
+            docs/V1_B3_PLAYER_FOUNDATION.md
+          git diff --cached --check
+          if git diff --cached --quiet; then
+            echo "No V1-B.3 player changes were staged"
+            exit 1
+          fi
+          git diff --cached --stat
+          git commit -m "feat(player): improve online playback experience"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
+
+      - name: Upload Android Debug APK
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: CopyACGN-Android-debug-V1-B3-player
+          path: androidApp/build/outputs/apk/debug/*.apk
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Upload player build diagnostics
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: CopyACGN-V1-B3-player-diagnostics
+          path: |
+            ci-artifacts/**
+            androidApp/build/reports/**
+            androidApp/build/outputs/logs/**
+            shared/build/reports/**
+            shared/build/test-results/**
+          if-no-files-found: warn
+          retention-days: 14
