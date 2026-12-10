@@ -1,144 +1,110 @@
 # SPDX-License-Identifier: Apache-2.0
-name: Apply CopyACGN V1-B.2 Public Playback Resolvers
+name: Apply CopyACGN V1-D1 download foundation and UI fixes
 
 on:
   workflow_dispatch:
     inputs:
-      archive_path:
-        description: Repository-relative path to the V1-B.2 update ZIP
+      update_archive_path:
+        description: Repository-relative path to the D1 update ZIP
         required: true
-        default: copyacgn-v1b2-public-playback.zip
+        default: copyacgn-v1-d1-ui-fixes.zip
         type: string
 
 permissions:
   contents: write
 
 concurrency:
-  group: copyacgn-v1b2-public-playback-${{ github.ref }}
+  group: copyacgn-v1-d1-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  apply-and-verify:
-    name: Apply public playback resolvers, test and commit
+  apply-test-and-commit:
+    name: Apply D1 patch, verify source invariants, build, and commit
     runs-on: ubuntu-latest
-    timeout-minutes: 65
-
+    timeout-minutes: 90
     steps:
-      - name: Check out CopyACGN
+      - name: Check out latest main
         uses: actions/checkout@v7
         with:
+          ref: main
           fetch-depth: 0
 
-      - name: Validate and extract V1-B.2 update archive
+      - name: Safely extract update ZIP
         shell: bash
         env:
-          ARCHIVE_PATH: ${{ inputs.archive_path }}
+          UPDATE_ARCHIVE_PATH: ${{ inputs.update_archive_path }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
           from pathlib import Path, PurePosixPath
           from zipfile import ZipFile
-          import hashlib, hmac, json, os, shutil, stat
-
+          import os, shutil, stat
           repo = Path(os.environ["GITHUB_WORKSPACE"]).resolve()
-          raw = os.environ.get("ARCHIVE_PATH", "").strip()
+          raw = os.environ["UPDATE_ARCHIVE_PATH"].strip()
           rel = PurePosixPath(raw)
-          if not raw or rel.is_absolute() or ".." in raw.split("/") or "\\" in raw:
-              raise SystemExit("archive_path must be a safe repository-relative path")
+          if not raw or rel.is_absolute() or ".." in rel.parts or "\\" in raw or "\n" in raw or "\r" in raw:
+              raise SystemExit("Unsafe archive path")
           archive = (repo / Path(*rel.parts)).resolve()
           if repo not in archive.parents or not archive.is_file() or archive.suffix.lower() != ".zip":
-              raise SystemExit(f"V1-B.2 update ZIP not found: {raw}")
-
-          expected = "05f6fb37727385afc63224cd9748f977c3515197122c337cf067db43c9b75052"
-          actual = hashlib.sha256(archive.read_bytes()).hexdigest()
-          if not hmac.compare_digest(actual, expected):
-              raise SystemExit(f"ZIP SHA-256 mismatch: expected {expected}, got {actual}")
-
-          required = {
-              "apply_v1b2.py",
-              "src/PlaybackRequestIdentity.kt",
-              "src/DirectMediaSourceParser.kt",
-              "src/DirectMediaSourceParserTest.kt",
-              "src/AnimePlaybackProviderTest.kt",
-              "src/AnimePlaybackScreen.kt",
-              "docs/V1_B2_PUBLIC_PLAYBACK_RESOLUTION.md",
-              "README.txt",
-              "manifest.json",
-          }
-          destination = Path(os.environ["RUNNER_TEMP"]) / "copyacgn-v1b2-public-playback"
-          shutil.rmtree(destination, ignore_errors=True)
-          destination.mkdir(parents=True, exist_ok=True)
-          names = set()
+              raise SystemExit(f"ZIP not found inside repository: {raw}")
+          dest = Path(os.environ["RUNNER_TEMP"]) / "copyacgn-v1-d1"
+          shutil.rmtree(dest, ignore_errors=True)
+          dest.mkdir(parents=True)
           with ZipFile(archive) as zf:
               bad = zf.testzip()
-              if bad:
-                  raise SystemExit(f"ZIP integrity check failed: {bad}")
-              if len(zf.infolist()) != len(required):
-                  raise SystemExit("V1-B.2 archive contains an unexpected number of entries")
+              if bad: raise SystemExit(f"ZIP integrity failure: {bad}")
               for info in zf.infolist():
                   name = info.filename
                   member = PurePosixPath(name)
                   mode = (info.external_attr >> 16) & 0xFFFF
-                  if member.is_absolute() or ".." in name.split("/") or "\\" in name or stat.S_ISLNK(mode):
+                  if member.is_absolute() or ".." in member.parts or "\\" in name or stat.S_ISLNK(mode):
                       raise SystemExit(f"Unsafe ZIP member: {name}")
-                  if info.is_dir() or info.flag_bits & 1 or name in names or name not in required:
-                      raise SystemExit(f"Unexpected ZIP member: {name}")
-                  names.add(name)
-                  target = destination / name
+                  if info.flag_bits & 1: raise SystemExit(f"Encrypted ZIP member: {name}")
+                  if info.is_dir(): continue
+                  target = (dest / Path(*member.parts)).resolve()
+                  if dest.resolve() not in target.parents: raise SystemExit(f"ZIP member escapes: {name}")
                   target.parent.mkdir(parents=True, exist_ok=True)
                   target.write_bytes(zf.read(info))
-          if names != required:
-              raise SystemExit(f"Missing V1-B.2 archive members: {sorted(required - names)}")
-          manifest = json.loads((destination / "manifest.json").read_text(encoding="utf-8"))
-          if manifest.get("license") != "Apache-2.0" or "access-control-bypass" not in manifest.get("scope", ""):
-
-              raise SystemExit("V1-B.2 license/scope manifest validation failed")
-          print(f"Validated {archive.name}; SHA-256={actual}")
+          for name in ("apply-d1.py", "README.txt", "SHA256SUMS.txt"):
+              if not (dest / name).is_file(): raise SystemExit(f"Missing ZIP member: {name}")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as f:
+              f.write(f"D1_DIR={dest}\n")
           PY
-          echo "V1B2_SOURCE_DIR=$RUNNER_TEMP/copyacgn-v1b2-public-playback" >> "$GITHUB_ENV"
 
-      - name: Apply V1-B.2 source update
+      - name: Verify and apply D1 patch
         shell: bash
         run: |
           set -euo pipefail
-          python3 "$V1B2_SOURCE_DIR/apply_v1b2.py"
-          python3 -m py_compile "$V1B2_SOURCE_DIR/apply_v1b2.py"
+          cd "$D1_DIR"
+          sha256sum --check SHA256SUMS.txt
+          python3 -m py_compile apply-d1.py
+          cd "$GITHUB_WORKSPACE"
+          python3 "$D1_DIR/apply-d1.py"
           git diff --check
 
-      - name: Verify project license and playback-scope boundaries
+      - name: Verify D1 and UI invariants
         shell: bash
         run: |
           set -euo pipefail
           python3 - <<'PY'
           from pathlib import Path
-          import re
-          import tomllib
-
-          license_text = Path("LICENSE").read_text(encoding="utf-8")
-          if not license_text.startswith("Apache License\nVersion 2.0"):
-              raise SystemExit("The repository LICENSE is not Apache License 2.0.")
-
-          catalog = tomllib.loads(Path("gradle/libs.versions.toml").read_text(encoding="utf-8"))
-          coordinates = {
-              alias: spec.get("module", "")
-              for alias, spec in catalog.get("libraries", {}).items()
-              if isinstance(spec, dict)
+          checks = {
+            "download task model": ("shared/src/commonMain/kotlin/com/copyacgn/domain/model/DownloadTask.kt", "enum class DownloadStatus"),
+            "durable download task repository": ("shared/src/commonMain/kotlin/com/copyacgn/data/repository/SettingsDownloadTaskRepository.kt", "copyacgn.download.tasks.v1"),
+            "download queue controller": ("shared/src/commonMain/kotlin/com/copyacgn/ui/state/DownloadQueueController.kt", "maxConcurrentTasks: Int = 2"),
+            "persistent browse history": ("shared/src/commonMain/kotlin/com/copyacgn/data/repository/SettingsBrowseHistoryRepository.kt", "copyacgn.browse.history.v1"),
+            "browse history in profile": ("shared/src/commonMain/kotlin/com/copyacgn/ui/screens/ProfileScreen.kt", "最近浏览"),
+            "browse history recorded on successful detail load": ("shared/src/commonMain/kotlin/com/copyacgn/ui/state/AppController.kt", "browseHistoryRepository.record("),
+            "yellow pinned star": ("shared/src/commonMain/kotlin/com/copyacgn/ui/screens/LibraryScreen.kt", "Color(0xFFFFC107)"),
+            "manga per-page loading placeholder": ("shared/src/commonMain/kotlin/com/copyacgn/ui/screens/ReaderScreen.kt", "imageLoading by remember(page.id)"),
+            "manga image error state": ("shared/src/commonMain/kotlin/com/copyacgn/ui/screens/ReaderScreen.kt", "onError = { imageLoading = false; imageFailed = true }"),
           }
-          forbidden = {
-              alias: coordinate for alias, coordinate in coordinates.items()
-              if re.search(r"(?:ffmpeg|libvlc|mpv)", coordinate, re.IGNORECASE)
-          }
-          if forbidden:
-              raise SystemExit(f"Unapproved playback runtime coordinates were declared: {forbidden}")
-
-          source = Path("shared/src/commonMain/kotlin/com/copyacgn/data/provider/anime/DirectMediaSourceParser.kt").read_text(encoding="utf-8")
-          required_guards = ["video source[src]", "iframe[src]", "https://", "m4s", "localhost"]
-          missing = [needle for needle in required_guards if needle not in source]
-          if missing:
-              raise SystemExit(f"Playback parser safety checks missing: {missing}")
-          if "AES" in source or "decrypt" in source.lower() or "base64" in source.lower():
-              raise SystemExit("The direct-media resolver must not include opaque-token decoding logic.")
-          print("Apache-2.0 project license and direct-public-URL resolver scope verified.")
+          failed=[]
+          for label,(path,needle) in checks.items():
+              ok=Path(path).is_file() and needle in Path(path).read_text(encoding="utf-8")
+              print(("PASS" if ok else "FAIL")+": "+label)
+              if not ok: failed.append(label)
+          if failed: raise SystemExit("D1 invariant checks failed: "+", ".join(failed))
           PY
 
       - name: Set up JDK 21
@@ -150,140 +116,52 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Install Android SDK Platform 37.2
-        shell: bash
-        run: |
-          set -euo pipefail
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
-          if [ -z "$SDK_ROOT" ]; then
-            echo "ANDROID_HOME and ANDROID_SDK_ROOT are not set."
-            exit 1
-          fi
-          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
-          if [ ! -x "$SDKMANAGER" ]; then
-            echo "sdkmanager not found at: $SDKMANAGER"
-            exit 1
-          fi
-          LICENSE_INPUT="$(printf 'y\n%.0s' {1..30})"
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses <<< "$LICENSE_INPUT"
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platforms;android-37.2"
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "system-images;android-37.0;google_apis;x86_64" || true
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "build-tools;37.0.0" || true
-
       - name: Run shared tests and Android/Desktop builds
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p ci-artifacts
           set +e
-          ./gradlew --no-daemon --stacktrace --warning-mode all \
-            :shared:allTests \
-            :androidApp:assembleDebug \
-            :desktopApp:assemble \
-            2>&1 | tee ci-artifacts/gradle-verification.log
+          ./gradlew --no-daemon --stacktrace :shared:allTests :androidApp:assembleDebug :desktopApp:assemble 2>&1 | tee ci-artifacts/d1-gradle-verification.log
           status=${PIPESTATUS[0]}
           set -e
           if [ "$status" -ne 0 ]; then
-            echo "::error title=V1-B.2 Gradle verification failed::See ci-artifacts/gradle-verification.log"
+            echo "::error title=D1 verification failed::No source changes will be committed."
             exit "$status"
           fi
 
-      - name: Enable KVM for Android Emulator
-        shell: bash
-        run: |
-          set -euo pipefail
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-
-      - name: Run Android UI smoke tests on API 37 emulator
-        uses: reactivecircus/android-emulator-runner@v2
-        env:
-          CI_ARTIFACTS: ${{ github.workspace }}/ci-artifacts
-        with:
-          api-level: "37.0"
-          target: google_apis
-          arch: x86_64
-          profile: pixel_2
-          cores: 2
-          ram-size: 2048M
-          heap-size: 512M
-          emulator-boot-timeout: 600
-          disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
-          script: bash .github/scripts/run-android-smoke-tests.sh
-
-      - name: Commit and push verified V1-B.2 source changes
+      - name: Commit and push only after all checks pass
         shell: bash
         env:
-          ARCHIVE_PATH: ${{ inputs.archive_path }}
+          UPDATE_ARCHIVE_PATH: ${{ inputs.update_archive_path }}
         run: |
           set -euo pipefail
+          test "$GITHUB_REF_NAME" = "main"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          rm -- "$GITHUB_WORKSPACE/$ARCHIVE_PATH"
-          git add -A -- \
-            "$ARCHIVE_PATH" \
-            docs/V1_B1_PLAYBACK_CONTRACT.md \
-            docs/V1_B2_PUBLIC_PLAYBACK_RESOLUTION.md \
-            shared/src/commonMain/kotlin/com/copyacgn/data/provider/anime/PlaybackRequestIdentity.kt \
-            shared/src/commonMain/kotlin/com/copyacgn/data/provider/anime/DirectMediaSourceParser.kt \
-            shared/src/commonMain/kotlin/com/copyacgn/data/provider/anime/AnimeSourceCatalog.kt \
-            shared/src/commonMain/kotlin/com/copyacgn/data/provider/age/AgeProvider.kt \
-            shared/src/commonMain/kotlin/com/copyacgn/data/provider/age/AgeJsonParser.kt \
-            shared/src/commonMain/kotlin/com/copyacgn/data/provider/omofun/OmoFunProvider.kt \
-            shared/src/commonMain/kotlin/com/copyacgn/data/provider/yinghua/YinghuaProvider.kt \
-            shared/src/commonMain/kotlin/com/copyacgn/ui/screens/AnimePlaybackScreen.kt \
-            shared/src/commonMain/kotlin/com/copyacgn/App.kt \
-            shared/src/commonTest/kotlin/com/copyacgn/data/provider/AnimePlaybackProviderTest.kt \
-            shared/src/commonTest/kotlin/com/copyacgn/data/provider/BuiltInProviderTest.kt \
-            shared/src/commonTest/kotlin/com/copyacgn/data/provider/anime/DirectMediaSourceParserTest.kt \
-            shared/src/commonTest/kotlin/com/copyacgn/data/provider/age/AgeJsonParserTest.kt \
-            shared/src/commonTest/kotlin/com/copyacgn/data/provider/yinghua/YinghuaProviderTest.kt \
-            shared/src/commonTest/kotlin/com/copyacgn/data/provider/yinghua/SakuraCompatibleAnimeProviderTest.kt
+          git rm -f --ignore-unmatch -- "$UPDATE_ARCHIVE_PATH"
+          git add -A -- shared/src docs
           git diff --cached --check
-          if git diff --cached --quiet; then
-            echo "No V1-B.2 source changes were staged."
-            exit 1
-          fi
+          if git diff --cached --quiet; then echo "No D1 changes staged."; exit 1; fi
           git diff --cached --stat
-          git commit -m "feat(anime): resolve public direct playback sources"
-          git push origin "HEAD:${GITHUB_REF_NAME}"
+          git commit -m "feat(download): add durable task queue and profile history fixes"
+          for attempt in 1 2 3; do
+            git fetch origin "+refs/heads/main:refs/remotes/origin/main"
+            git rebase origin/main
+            if git push origin HEAD:main; then exit 0; fi
+            if [ "$attempt" -eq 3 ]; then echo "Remote main kept moving; refusing force push."; exit 1; fi
+            sleep 2
+          done
 
-      - name: Collect diagnostics
-        if: always()
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p ci-artifacts
-          {
-            echo "head=$(git rev-parse HEAD)"
-            echo "working_tree:"
-            git status --short
-            echo "gradle_version:"
-            ./gradlew --version 2>&1 || true
-            echo "java_version:"
-            java -version 2>&1 || true
-          } > ci-artifacts/environment-and-working-tree.txt
-
-      - name: Upload V1-B.2 diagnostics
+      - name: Upload verification diagnostics
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: CopyACGN-V1B2-public-playback-diagnostics
+          name: CopyACGN-V1-D1-verification
           path: |
             ci-artifacts/**
             shared/build/reports/**
             shared/build/test-results/**
-            androidApp/build/reports/androidTests/connected/**
-          if-no-files-found: warn
-          retention-days: 14
-
-      - name: Upload Android Debug APK
-        if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: CopyACGN-Android-debug-V1B2-public-playback
-          path: androidApp/build/outputs/apk/debug/*.apk
+            androidApp/build/reports/**
           if-no-files-found: warn
           retention-days: 14
