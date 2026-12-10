@@ -40,6 +40,10 @@ class AnimePlayerControllerVisibilityTest {
             instrumentation.waitForIdleSync()
             scenario.onActivity { activity ->
                 assertTrue(activity.isTopBarVisibleForTest(), "Top bar must be visible with Media3 controls")
+                assertFalse(
+                    activity.isNavigationBarVisibleForTest(),
+                    "Android navigation bar must stay hidden while Media3 controls are visible",
+                )
             }
 
             scenario.onActivity { activity -> activity.setControllerVisibleForTest(false) }

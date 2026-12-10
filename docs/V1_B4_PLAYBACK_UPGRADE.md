@@ -8,7 +8,7 @@
 
 原实现先解析单条线路，再在中间页显示“开始播放”。现在选集后会自动按线路顺序解析，首个可用媒体源直接交给原生 `Activity + PlayerView`，成功交接后移除中间路由。用户从播放器返回时回到作品详情页。
 
-中间路由仍保留加载、最终错误、重试和返回能力。解析中返回会关闭会话，延迟完成的解析结果不会重新启动播放器。
+V1-B.4.6 已删除选集后的中间路由；点击剧集后直接在作品详情页解析，成功后交给原生播放器，失败通过轻提示显示。离开详情页会取消解析并关闭会话。
 
 ### 2. 番剧详情页动作修正
 
@@ -122,3 +122,7 @@ ZIP 包含完整新增／修改源码、应用脚本、`manifest.json`、`SHA256
 ## V1-B.4.5 instrumentation test isolation
 
 The controller visibility instrumentation test now launches the real PlayerView without starting a media request. It disables `controllerAutoShow` for this test and drives the real `showController()` / `hideController()` methods, waiting for the UI queue to become idle before asserting the custom top bar. The previous loopback HLS fixture intentionally failed to connect; with `controllerAutoShow` enabled, that asynchronous playback failure could show the controls again during the assertion. This was a test-fixture race, not an inverted production visibility mapping.
+
+## V1-B.4.6 direct episode playback regression and navigation-bar fix
+
+The failed-playback regression was caused by a navigation/lifecycle dependency: the old AnimePlaybackRoute built its candidate list from AppUiState.detail, while the outgoing DetailRoute disposal can call AppController.navigateBack() and clear that detail state. Episode resolution now starts directly in the still-active DetailRoute using the exact selected structure/line/episode snapshot. The tested helper creates the coordinator and preserves the provider-declared episode path; failures are reported in a snackbar without navigating away. In landscape, the Android navigation bar remains hidden while Media3 controls are visible, keeping the player's settings control accessible.

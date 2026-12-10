@@ -340,19 +340,26 @@ class AnimeOnlinePlaybackActivity : Activity() {
     private fun applySystemBars(decorView: View, controlsVisible: Boolean) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             decorView.windowInsetsController?.let { controller ->
-                val bars = WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars()
-                if (controlsVisible) controller.show(bars) else controller.hide(bars)
+                val statusBars = WindowInsets.Type.statusBars()
+                val navigationBars = WindowInsets.Type.navigationBars()
+                // Landscape devices place the system navigation bar on the right edge.
+                // Keep it hidden while Media3 controls are visible so the settings control
+                // remains inside the interactive PlayerView area. A swipe can still reveal
+                // transient system bars when the user explicitly needs system navigation.
+                if (controlsVisible) {
+                    controller.show(statusBars)
+                    controller.hide(navigationBars)
+                } else {
+                    controller.hide(statusBars or navigationBars)
+                }
                 controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             }
         } else {
-            decorView.systemUiVisibility = if (controlsVisible) {
-                View.SYSTEM_UI_FLAG_VISIBLE
-            } else {
-                View.SYSTEM_UI_FLAG_FULLSCREEN or
-                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+            decorView.systemUiVisibility =
+                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
                     View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
-                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-            }
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                    (if (controlsVisible) 0 else View.SYSTEM_UI_FLAG_FULLSCREEN)
         }
     }
 
@@ -503,6 +510,16 @@ class AnimeOnlinePlaybackActivity : Activity() {
 
     @VisibleForTesting
     internal fun isTopBarVisibleForTest(): Boolean = controlsVisible && topBar?.visibility == View.VISIBLE
+
+    @VisibleForTesting
+    internal fun isNavigationBarVisibleForTest(): Boolean {
+        val decorView = window.decorView
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            decorView.rootWindowInsets?.isVisible(WindowInsets.Type.navigationBars()) ?: true
+        } else {
+            decorView.systemUiVisibility and View.SYSTEM_UI_FLAG_HIDE_NAVIGATION == 0
+        }
+    }
 
     companion object {
         const val EXTRA_SESSION_ID = "com.copyacgn.media.online.SESSION_ID"

@@ -1,8 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.copyacgn.ui.screens
 
+import com.copyacgn.domain.model.ContentId
 import com.copyacgn.domain.model.ContentStructure
 import com.copyacgn.domain.model.ContentType
+import com.copyacgn.domain.model.Episode
+import com.copyacgn.domain.model.EpisodeLine
+import com.copyacgn.domain.model.PlaybackRequest
+import com.copyacgn.domain.model.PlaybackSource
+import com.copyacgn.domain.playback.AnimePlaybackCoordinator
 import com.copyacgn.domain.playback.AnimePlaybackPlanner
 import com.copyacgn.domain.playback.AnimePlaybackTarget
 
@@ -14,3 +20,20 @@ internal fun detailCollectionLabel(type: ContentType, inLibrary: Boolean): Strin
 
 internal fun defaultAnimePlaybackTarget(structure: ContentStructure.Anime): AnimePlaybackTarget? =
     AnimePlaybackPlanner.defaultTarget(structure)
+
+/**
+ * Builds the exact selected-episode playback plan while the owning DetailRoute is still
+ * active. Keeping this helper independent of navigation prevents a disposed detail screen
+ * from clearing AppUiState.detail before the playback candidates have been constructed.
+ */
+internal fun createEpisodePlaybackCoordinator(
+    structure: ContentStructure.Anime,
+    contentId: ContentId,
+    line: EpisodeLine,
+    episode: Episode,
+    resolver: suspend (PlaybackRequest) -> PlaybackSource,
+): AnimePlaybackCoordinator? {
+    val target = AnimePlaybackTarget(line, episode)
+    val candidates = AnimePlaybackPlanner.candidates(structure, contentId, target)
+    return candidates.takeIf { it.isNotEmpty() }?.let { AnimePlaybackCoordinator(it, resolver) }
+}
