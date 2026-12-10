@@ -17,7 +17,6 @@
         <activity
             android:name=".media.online.AnimeOnlinePlaybackActivity"
             android:exported="false"
-            android:screenOrientation="sensorLandscape"
             android:configChanges="orientation|screenSize|keyboardHidden" />
         <activity
             android:exported="true"

@@ -1,18 +1,20 @@
-// Modified by CopyACGN V1-A (2026-12-09): smoke-test the local-video library route.
+// Modified by CopyACGN V1-B.3.3: launch the online player Activity on the API 37 emulator.
 package com.copyacgn
 
 import android.content.Intent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiAutomatorTestScope
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.textAsString
 import androidx.test.uiautomator.uiAutomator
+import com.copyacgn.media.online.AnimeOnlinePlaybackActivity
 import java.io.ByteArrayOutputStream
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** Emulator-backed smoke tests for the critical search and profile navigation paths. */
+/** Emulator-backed smoke tests for the critical navigation and online playback launch paths. */
 @RunWith(AndroidJUnit4::class)
 class CriticalNavigationSmokeTest {
 
@@ -44,6 +46,28 @@ class CriticalNavigationSmokeTest {
         clickAppElement("local video profile row") { textAsString() == LOCAL_VIDEO_ACTION_LABEL }
         findAppElement("local video library title") { textAsString() == LOCAL_VIDEO_SCREEN_TITLE }
         findAppElement("local video empty state") { textAsString() == LOCAL_VIDEO_EMPTY_LABEL }
+    }
+
+    @Test
+    fun onlinePlaybackActivityLaunchesAndShowsPlayerSurface() = uiAutomator {
+        launchHome()
+        val targetContext = InstrumentationRegistry.getInstrumentation().targetContext
+        val intent = Intent(targetContext, AnimeOnlinePlaybackActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            putExtra(AnimeOnlinePlaybackActivity.EXTRA_URI, "http://127.0.0.1:9/copyacgn-player-smoke.m3u8")
+            putExtra(AnimeOnlinePlaybackActivity.EXTRA_TITLE, "CI 播放器启动检查")
+            putExtra(AnimeOnlinePlaybackActivity.EXTRA_PROTOCOL, "HLS")
+            putExtra(AnimeOnlinePlaybackActivity.EXTRA_PROGRESS_KEY, "ci::player-launch")
+        }
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            targetContext.startActivity(intent)
+        }
+
+        findAppElement("online player surface") {
+            contentDescription?.toString() == AnimeOnlinePlaybackActivity.PLAYER_SURFACE_CONTENT_DESCRIPTION
+        }
+        device.pressBack()
+        findAppElement("home screen after closing player") { textAsString() == HOME_SCREEN_TITLE }
     }
 
     private fun UiAutomatorTestScope.launchHome() {

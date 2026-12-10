@@ -1,49 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.copyacgn.media.online
 
+import android.app.Activity
 import android.content.pm.ActivityInfo
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.Gravity
+import android.view.Menu
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.PopupMenu
+import android.widget.TextView
 import android.widget.Toast
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -58,15 +35,16 @@ import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 
-/** Full-screen AndroidX Media3 host for resolved public anime playback sources. */
+/** Stable native Activity host for online Media3 playback. */
 @OptIn(UnstableApi::class)
-class AnimeOnlinePlaybackActivity : ComponentActivity() {
+class AnimeOnlinePlaybackActivity : Activity() {
     private var player: ExoPlayer? = null
-    private var playbackError by mutableStateOf<String?>(null)
-    private var currentSpeed by mutableStateOf(1f)
+    private var playerView: PlayerView? = null
+    private var speedButton: TextView? = null
     private var progressKey: String = ""
     private var pendingResumePositionMs: Long = 0L
     private var shouldResumeAfterStop = false
+    private var currentSpeed = 1f
 
     private val progressPreferences by lazy {
         getSharedPreferences(PROGRESS_PREFERENCES, MODE_PRIVATE)
@@ -81,18 +59,17 @@ class AnimeOnlinePlaybackActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        enterImmersiveMode()
 
         val rawUri = intent.getStringExtra(EXTRA_URI)?.takeIf(String::isNotBlank)
-        val protocol = intent.getStringExtra(EXTRA_PROTOCOL).orEmpty()
+        val protocol = intent.getStringExtra(EXTRA_PROTOCOL).orEmpty().uppercase()
         val title = intent.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "CopyACGN 在线播放" }
         progressKey = intent.getStringExtra(EXTRA_PROGRESS_KEY)
             ?.takeIf { it.isNotBlank() && it.length <= 512 && it.none { ch -> ch.code < 0x20 } }
             .orEmpty()
 
-        if (rawUri == null || !(rawUri.startsWith("https://", true) || rawUri.startsWith("http://", true))) {
+        val parsedUri = rawUri?.let(Uri::parse)
+        if (parsedUri == null || parsedUri.scheme !in setOf("http", "https") || parsedUri.host.isNullOrBlank()) {
             Toast.makeText(this, "播放地址无效。", Toast.LENGTH_LONG).show()
             finish()
             return
@@ -119,7 +96,7 @@ class AnimeOnlinePlaybackActivity : ComponentActivity() {
             .setAllowCrossProtocolRedirects(false)
 
         val mediaItemBuilder = MediaItem.Builder()
-            .setUri(Uri.parse(rawUri))
+            .setUri(parsedUri)
             .setMediaMetadata(MediaMetadata.Builder().setTitle(title).build())
         intent.getStringExtra(EXTRA_MIME_TYPE)?.takeIf(String::isNotBlank)?.let { mediaItemBuilder.setMimeType(it) }
         if (protocol == "HLS") mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
@@ -135,18 +112,26 @@ class AnimeOnlinePlaybackActivity : ComponentActivity() {
 
         exoPlayer.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                playbackError = error.toFriendlyPlaybackMessage()
+                Toast.makeText(
+                    this@AnimeOnlinePlaybackActivity,
+                    error.toFriendlyPlaybackMessage(),
+                    Toast.LENGTH_LONG,
+                ).show()
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY && pendingResumePositionMs > 0L) {
-                    val saved = pendingResumePositionMs
-                    pendingResumePositionMs = 0L
                     val duration = exoPlayer.duration
                     if (duration != C.TIME_UNSET && duration > 0L) {
+                        val saved = pendingResumePositionMs
+                        pendingResumePositionMs = 0L
                         if (saved < (duration - RESUME_END_GUARD_MS).coerceAtLeast(0L)) {
                             exoPlayer.seekTo(saved)
-                            Toast.makeText(this@AnimeOnlinePlaybackActivity, "已恢复上次播放进度", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(
+                                this@AnimeOnlinePlaybackActivity,
+                                "已恢复上次播放进度",
+                                Toast.LENGTH_SHORT,
+                            ).show()
                         } else {
                             clearSavedPosition()
                         }
@@ -168,22 +153,15 @@ class AnimeOnlinePlaybackActivity : ComponentActivity() {
             }
         }
 
-        setContent {
-            MaterialTheme {
-                OnlinePlaybackScreen(
-                    player = player,
-                    title = title,
-                    errorMessage = playbackError,
-                    currentSpeed = currentSpeed,
-                    onBack = ::finish,
-                    onSpeedSelected = ::setPlaybackSpeed,
-                    onRetry = ::retryPlayback,
-                )
-            }
-        }
+        // Keep the playback host on the previously working Activity + PlayerView path.
+        setContentView(buildPlayerLayout(exoPlayer, title))
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        // Defer system-bar changes until the DecorView is attached to the window.
+        // Accessing Window.insetsController during Activity.onCreate can crash on API 30+.
+        scheduleImmersiveMode()
 
-        player?.prepare()
-        player?.playWhenReady = true
+        exoPlayer.prepare()
+        exoPlayer.playWhenReady = true
     }
 
     override fun onStart() {
@@ -213,30 +191,130 @@ class AnimeOnlinePlaybackActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) enterImmersiveMode()
+        if (hasFocus) scheduleImmersiveMode()
+    }
+
+    private fun scheduleImmersiveMode() {
+        val decorView = window.decorView
+        decorView.post {
+            if (!isFinishing && !isDestroyed && decorView.isAttachedToWindow) {
+                enterImmersiveMode(decorView)
+            }
+        }
     }
 
     override fun onDestroy() {
         progressHandler.removeCallbacks(progressSaver)
         savePlaybackProgress()
+        playerView?.player = null
+        playerView = null
         player?.release()
         player = null
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         super.onDestroy()
     }
 
-    private fun setPlaybackSpeed(speed: Float) {
-        val safeSpeed = speed.takeIf { it in SUPPORTED_SPEEDS } ?: 1f
-        currentSpeed = safeSpeed
-        player?.setPlaybackParameters(PlaybackParameters(safeSpeed))
+    private fun buildPlayerLayout(exoPlayer: ExoPlayer, title: String): FrameLayout {
+        val root = FrameLayout(this).apply {
+            contentDescription = PLAYER_SURFACE_CONTENT_DESCRIPTION
+            isFocusable = true
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            setBackgroundColor(Color.BLACK)
+        }
+
+        val view = PlayerView(this).apply {
+            player = exoPlayer
+            useController = true
+            controllerAutoShow = true
+            controllerShowTimeoutMs = 4_000
+            controllerHideOnTouch = true
+            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+            setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+            keepScreenOn = true
+        }
+        playerView = view
+        root.addView(
+            view,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+            ),
+        )
+
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(6), dp(3), dp(10), dp(3))
+            background = ColorDrawable(Color.argb(155, 0, 0, 0))
+        }
+
+        val backButton = TextView(this).apply {
+            text = "‹"
+            textSize = 34f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            contentDescription = "返回"
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { finish() }
+        }
+        topBar.addView(backButton, LinearLayout.LayoutParams(dp(44), dp(48)))
+
+        val titleView = TextView(this).apply {
+            text = title
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        topBar.addView(
+            titleView,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
+                marginStart = dp(4)
+                marginEnd = dp(8)
+            },
+        )
+
+        val speed = TextView(this).apply {
+            text = "1.0×"
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            contentDescription = "播放速度"
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { showSpeedMenu() }
+        }
+        speedButton = speed
+        topBar.addView(speed, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(44)))
+
+        root.addView(
+            topBar,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                dp(52),
+                Gravity.TOP,
+            ),
+        )
+        return root
     }
 
-    private fun retryPlayback() {
-        playbackError = null
-        player?.let {
-            it.prepare()
-            it.play()
+    private fun showSpeedMenu() {
+        val anchor = speedButton ?: return
+        val popup = PopupMenu(this, anchor)
+        SUPPORTED_SPEEDS.forEachIndexed { index, speed ->
+            popup.menu.add(Menu.NONE, index, index, "${speedLabel(speed)}×")
         }
+        popup.setOnMenuItemClickListener { item ->
+            val speed = SUPPORTED_SPEEDS.getOrNull(item.itemId) ?: return@setOnMenuItemClickListener false
+            currentSpeed = speed
+            player?.setPlaybackParameters(PlaybackParameters(speed))
+            anchor.text = "${speedLabel(speed)}×"
+            true
+        }
+        popup.show()
     }
 
     private fun loadSavedPosition(): Long {
@@ -252,7 +330,8 @@ class AnimeOnlinePlaybackActivity : ComponentActivity() {
         val duration = activePlayer.duration
         val position = activePlayer.currentPosition.coerceAtLeast(0L)
         val reachedEnd = activePlayer.playbackState == Player.STATE_ENDED ||
-            (duration != C.TIME_UNSET && duration > 0L && position >= (duration - RESUME_END_GUARD_MS).coerceAtLeast(0L))
+            (duration != C.TIME_UNSET && duration > 0L &&
+                position >= (duration - RESUME_END_GUARD_MS).coerceAtLeast(0L))
         if (reachedEnd || position <= 2_000L) {
             clearSavedPosition()
         } else {
@@ -264,15 +343,20 @@ class AnimeOnlinePlaybackActivity : ComponentActivity() {
         if (progressKey.isNotBlank()) progressPreferences.edit().remove(progressKey).apply()
     }
 
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
+
     @Suppress("DEPRECATION")
-    private fun enterImmersiveMode() {
+    private fun enterImmersiveMode(decorView: View) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            window.insetsController?.let { controller ->
+            // Use the already-created DecorView rather than Window.insetsController.
+            // A nullable controller is a no-op, not a fatal Activity startup error.
+            decorView.windowInsetsController?.let { controller ->
                 controller.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
-                controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.systemBarsBehavior =
+                    WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             }
         } else {
-            window.decorView.systemUiVisibility = (
+            decorView.systemUiVisibility = (
                 View.SYSTEM_UI_FLAG_FULLSCREEN or
                     View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
                     View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
@@ -288,109 +372,13 @@ class AnimeOnlinePlaybackActivity : ComponentActivity() {
         const val EXTRA_MIME_TYPE = "com.copyacgn.media.online.MIME_TYPE"
         const val EXTRA_HEADERS = "com.copyacgn.media.online.HEADERS"
         const val EXTRA_PROGRESS_KEY = "com.copyacgn.media.online.PROGRESS_KEY"
+        const val PLAYER_SURFACE_CONTENT_DESCRIPTION = "CopyACGN 在线播放器"
 
         private const val PROGRESS_PREFERENCES = "copyacgn.online.playback.progress"
         private const val PROGRESS_SAVE_INTERVAL_MS = 5_000L
         private const val SEEK_INCREMENT_MS = 10_000L
         private const val RESUME_END_GUARD_MS = 15_000L
         private val SUPPORTED_SPEEDS = listOf(0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
-    }
-}
-
-@OptIn(UnstableApi::class)
-@Composable
-private fun OnlinePlaybackScreen(
-    player: ExoPlayer?,
-    title: String,
-    errorMessage: String?,
-    currentSpeed: Float,
-    onBack: () -> Unit,
-    onSpeedSelected: (Float) -> Unit,
-    onRetry: () -> Unit,
-) {
-    var speedMenuExpanded by androidx.compose.runtime.remember { mutableStateOf(false) }
-
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
-        if (player != null) {
-            AndroidView(
-                factory = { context ->
-                    PlayerView(context).apply {
-                        this.player = player
-                        useController = true
-                        controllerAutoShow = true
-                        controllerShowTimeoutMs = 4_000
-                        controllerHideOnTouch = true
-                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                        setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
-                        keepScreenOn = true
-                    }
-                },
-                update = { view -> if (view.player !== player) view.player = player },
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-
-        Row(
-            modifier = Modifier.align(Alignment.TopStart)
-                .fillMaxWidth()
-                .background(Color(0x99000000))
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = Color.White)
-            }
-            Text(
-                title,
-                modifier = Modifier.weight(1f),
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.titleSmall,
-            )
-            Box {
-                TextButton(onClick = { speedMenuExpanded = true }) {
-                    Text("${speedLabel(currentSpeed)}×", color = Color.White)
-                }
-                DropdownMenu(
-                    expanded = speedMenuExpanded,
-                    onDismissRequest = { speedMenuExpanded = false },
-                ) {
-                    listOf(0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { speed ->
-                        DropdownMenuItem(
-                            text = { Text("${speedLabel(speed)}×") },
-                            onClick = {
-                                onSpeedSelected(speed)
-                                speedMenuExpanded = false
-                            },
-                        )
-                    }
-                }
-            }
-        }
-
-        errorMessage?.let { message ->
-            Surface(
-                modifier = Modifier.align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                color = Color(0xEE292929),
-                contentColor = Color.White,
-                shape = RoundedCornerShape(14.dp),
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text("播放遇到问题", style = MaterialTheme.typography.titleSmall)
-                    Text(message, style = MaterialTheme.typography.bodySmall)
-                    Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                        Button(onClick = onRetry) { Text("重试播放") }
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -413,6 +401,6 @@ private fun PlaybackException.toFriendlyPlaybackMessage(): String {
         "DECODING" in code -> "视频解码失败，请尝试其他播放线路。"
         "PARSING_MANIFEST" in code -> "播放清单无法读取，可能是视频源暂时不可用。"
         "PARSING" in code -> "媒体数据格式异常，无法继续播放。"
-        else -> "播放失败（$errorCodeName）。可以重试，或返回后更换播放线路。"
+        else -> "播放失败（$errorCodeName）。可以返回后更换播放线路。"
     }
 }
