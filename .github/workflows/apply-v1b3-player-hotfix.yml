@@ -139,9 +139,13 @@ jobs:
           from pathlib import Path
           source = Path("androidApp/src/main/kotlin/com/copyacgn/media/online/AnimeOnlinePlaybackActivity.kt").read_text()
           on_create = source.split("override fun onCreate(", 1)[1].split("override fun onStart()", 1)[0]
-          assert on_create.index("setContentView(") < on_create.index("enterImmersiveMode()"), \"Immersive mode must be applied only after setContentView initializes DecorView\"
-          assert on_create.count("enterImmersiveMode()") == 1, \"Unexpected early immersive-mode call in onCreate\"
-          print("Immersive-mode call is ordered after setContentView.")
+          assert on_create.index("setContentView(") < on_create.index("scheduleImmersiveMode()"), "Immersive mode must be scheduled only after setContentView initializes DecorView"
+          assert on_create.count("scheduleImmersiveMode()") == 1, "Unexpected immersive-mode scheduling call in onCreate"
+          schedule = source.split("private fun scheduleImmersiveMode()", 1)[1].split("@Suppress(\"DEPRECATION\")", 1)[0]
+          assert "decorView.post" in schedule, "Immersive mode must be posted to the initialized DecorView"
+          assert "decorView.windowInsetsController" in source, "Expected DecorView insets controller access"
+          assert "window.insetsController" not in source, "Do not access Window.insetsController during startup"
+          print("Immersive-mode scheduling and DecorView access verified.")
           PY_CHECK
           if grep -Eq 'ComponentActivity|androidx\.compose|AndroidView|setContent[[:space:]]*\{' "$player"; then
             echo "The online player must not use the Compose Activity host in this hotfix."
@@ -270,7 +274,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: CopyACGN-Android-debug-V1-B3-2-hotfix
+          name: CopyACGN-Android-debug-V1-B3-3-hotfix
           path: androidApp/build/outputs/apk/debug/*.apk
           if-no-files-found: warn
           retention-days: 14
@@ -279,7 +283,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: CopyACGN-V1-B3-2-player-hotfix-diagnostics
+          name: CopyACGN-V1-B3-3-player-hotfix-diagnostics
           path: |
             ci-artifacts/**
             androidApp/build/reports/**
