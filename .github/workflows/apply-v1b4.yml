@@ -15,9 +15,14 @@ on:
         default: copyacgn-v1b4.2-hotfix.zip
         type: string
       hotfix43_archive_path:
-        description: Repository-relative path to the V1-B.4.3 Media3 visibility hotfix ZIP
+        description: Repository-relative path to the V1-B.4.3 Media3 initial-state hotfix ZIP
         required: true
         default: copyacgn-v1b4.3-hotfix.zip
+        type: string
+      hotfix44_archive_path:
+        description: Repository-relative path to the V1-B.4.4 Media3 visibility-mapping hotfix ZIP
+        required: true
+        default: copyacgn-v1b4.4-hotfix.zip
         type: string
 
 permissions:
@@ -29,7 +34,7 @@ concurrency:
 
 jobs:
   apply-test-and-commit:
-    name: Apply V1-B.4, V1-B.4.2, and V1-B.4.3, verify, and commit
+    name: Apply V1-B.4 plus V1-B.4.2–V1-B.4.4 fixes, verify, and commit
     runs-on: ubuntu-latest
     timeout-minutes: 90
 
@@ -48,12 +53,13 @@ jobs:
           cp .github/workflows/apply-v1b4.yml "$RUNNER_TEMP/apply-v1b4-consolidated.yml"
           echo "V1B4_WORKFLOW_BACKUP=$RUNNER_TEMP/apply-v1b4-consolidated.yml" >> "$GITHUB_ENV"
 
-      - name: Safely extract the base update and both hotfix ZIP archives
+      - name: Safely extract the base update and all three hotfix ZIP archives
         shell: bash
         env:
           BASE_ARCHIVE_PATH: ${{ inputs.base_archive_path }}
           HOTFIX_ARCHIVE_PATH: ${{ inputs.hotfix_archive_path }}
           HOTFIX43_ARCHIVE_PATH: ${{ inputs.hotfix43_archive_path }}
+          HOTFIX44_ARCHIVE_PATH: ${{ inputs.hotfix44_archive_path }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -119,9 +125,11 @@ jobs:
           base_dir = temp / "copyacgn-v1b4-base"
           hotfix_dir = temp / "copyacgn-v1b4-2-hotfix"
           hotfix43_dir = temp / "copyacgn-v1b4-3-hotfix"
+          hotfix44_dir = temp / "copyacgn-v1b4-4-hotfix"
           safe_extract(os.environ["BASE_ARCHIVE_PATH"], base_dir)
           safe_extract(os.environ["HOTFIX_ARCHIVE_PATH"], hotfix_dir)
           safe_extract(os.environ["HOTFIX43_ARCHIVE_PATH"], hotfix43_dir)
+          safe_extract(os.environ["HOTFIX44_ARCHIVE_PATH"], hotfix44_dir)
 
           required = {
               "base update script": base_dir / "apply-v1b4.py",
@@ -129,6 +137,8 @@ jobs:
               "V1-B.4.2 checksum manifest": hotfix_dir / "SHA256SUMS.txt",
               "V1-B.4.3 hotfix script": hotfix43_dir / "apply-v1b4.3.py",
               "V1-B.4.3 checksum manifest": hotfix43_dir / "SHA256SUMS.txt",
+              "V1-B.4.4 hotfix script": hotfix44_dir / "apply-v1b4.4.py",
+              "V1-B.4.4 hotfix checksum manifest": hotfix44_dir / "SHA256SUMS.txt",
           }
           missing = [label for label, path in required.items() if not path.is_file()]
           if missing:
@@ -138,6 +148,7 @@ jobs:
               env.write(f"V1B4_DIR={base_dir}\n")
               env.write(f"V1B42_DIR={hotfix_dir}\n")
               env.write(f"V1B43_DIR={hotfix43_dir}\n")
+              env.write(f"V1B44_DIR={hotfix44_dir}\n")
           PY
 
       - name: Verify and apply original V1-B.4 player upgrade
@@ -174,6 +185,17 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           git diff --check
 
+      - name: Apply V1-B.4.4 Media3 controller visibility mapping correction
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m py_compile "$V1B44_DIR/apply-v1b4.4.py"
+          cd "$V1B44_DIR"
+          sha256sum --check SHA256SUMS.txt
+          python3 "$V1B44_DIR/apply-v1b4.4.py" --repo "$GITHUB_WORKSPACE"
+          cd "$GITHUB_WORKSPACE"
+          git diff --check
+
       - name: Verify player and Android test invariants
         shell: bash
         run: |
@@ -202,6 +224,14 @@ jobs:
               "Media3 PlayerView": "PlayerView(this)" in player,
               "HLS source": "HlsMediaSource.Factory(httpFactory)" in player,
               "controller listener": "setControllerVisibilityListener" in player,
+              "Media3 integer visibility maps correctly": (
+                  "onControllerVisibilityChanged(visibility == View.VISIBLE)" in player
+                  or "onControllerVisibilityChanged(it == View.VISIBLE)" in player
+              ),
+              "inverted Media3 visibility mapping is absent": (
+                  "onControllerVisibilityChanged(visibility != View.VISIBLE)" not in player
+                  and "onControllerVisibilityChanged(visibility != 0)" not in player
+              ),
               "initial controller-state sync": (
                   "currentPlayerView.isControllerFullyVisible" in on_create
                   and "onControllerVisibilityChanged(currentPlayerView.isControllerFullyVisible)" in on_create
@@ -239,7 +269,7 @@ jobs:
               print(f"{'PASS' if ok else 'FAIL'}: {name}")
           failed = [name for name, ok in checks.items() if not ok]
           if failed:
-              raise SystemExit("V1-B.4.3 invariant checks failed: " + ", ".join(failed))
+              raise SystemExit("V1-B.4.4 invariant checks failed: " + ", ".join(failed))
           PY
 
       - name: Set up JDK 21
@@ -285,7 +315,7 @@ jobs:
           status=${PIPESTATUS[0]}
           set -e
           if [ "$status" -ne 0 ]; then
-            echo "::error title=V1-B.4.3 verification failed::No source changes will be committed."
+            echo "::error title=V1-B.4.4 verification failed::No source changes will be committed."
             exit "$status"
           fi
 
@@ -320,6 +350,7 @@ jobs:
           BASE_ARCHIVE_PATH: ${{ inputs.base_archive_path }}
           HOTFIX_ARCHIVE_PATH: ${{ inputs.hotfix_archive_path }}
           HOTFIX43_ARCHIVE_PATH: ${{ inputs.hotfix43_archive_path }}
+          HOTFIX44_ARCHIVE_PATH: ${{ inputs.hotfix44_archive_path }}
         run: |
           set -euo pipefail
           test "$GITHUB_REF_NAME" = "main"
@@ -332,9 +363,12 @@ jobs:
             "$BASE_ARCHIVE_PATH" \
             "$HOTFIX_ARCHIVE_PATH" \
             "$HOTFIX43_ARCHIVE_PATH" \
+            "$HOTFIX44_ARCHIVE_PATH" \
             .github/workflows/apply-v1b4.1-hotfix.yml \
             .github/workflows/apply-v1b4.2-hotfix.yml \
-            copyacgn-v1b4.1-hotfix.zip
+            copyacgn-v1b4.1-hotfix.zip \
+            copyacgn-v1b4.2-hotfix.zip \
+            copyacgn-v1b4.3-hotfix.zip
 
           git add -A -- \
             .github/workflows/apply-v1b4.yml \
@@ -345,11 +379,11 @@ jobs:
 
           git diff --cached --check
           if git diff --cached --quiet; then
-            echo "No V1-B.4.3 changes were staged"
+            echo "No V1-B.4.4 changes were staged"
             exit 1
           fi
           git diff --cached --stat
-          git commit -m "fix(player): synchronize initial Media3 controller visibility"
+          git commit -m "fix(player): correct Media3 controller visibility mapping"
 
           for attempt in 1 2 3; do
             git fetch origin "+refs/heads/main:refs/remotes/origin/main"
@@ -368,7 +402,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: CopyACGN-Android-debug-V1-B4.3
+          name: CopyACGN-Android-debug-V1-B4.4
           path: androidApp/build/outputs/apk/debug/*.apk
           if-no-files-found: warn
           retention-days: 14
@@ -377,7 +411,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: CopyACGN-V1-B4.3-verification-diagnostics
+          name: CopyACGN-V1-B4.4-verification-diagnostics
           path: |
             ci-artifacts/**
             androidApp/build/reports/**
