@@ -598,6 +598,8 @@ private fun ZoomableMangaImage(
     onImageReady: () -> Unit,
     onTap: (Offset) -> Unit,
 ) {
+    var imageLoading by remember(page.id) { mutableStateOf(true) }
+    var imageFailed by remember(page.id) { mutableStateOf(false) }
     val imageModifier = if (longStrip) Modifier.fillMaxWidth() else Modifier.fillMaxSize()
     Box(
         modifier = (if (longStrip) Modifier.fillMaxWidth() else Modifier.fillMaxSize())
@@ -653,11 +655,23 @@ private fun ZoomableMangaImage(
             },
         contentAlignment = Alignment.Center,
     ) {
+        if (imageLoading) {
+            Box(Modifier.fillMaxWidth().heightIn(min = if (longStrip) 240.dp else 0.dp).align(Alignment.Center), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.dp)
+            }
+        }
+        if (imageFailed) {
+            Text("第 ${page.index + 1} 页加载失败", modifier = Modifier.align(Alignment.Center).padding(12.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
+        }
         AsyncImage(
             model = page.imageUrl,
             contentDescription = "${page.index + 1} 页",
             contentScale = if (longStrip) ContentScale.FillWidth else ContentScale.Fit,
+            onLoading = { imageLoading = true; imageFailed = false },
+            onError = { imageLoading = false; imageFailed = true },
             onSuccess = { result ->
+                imageLoading = false
+                imageFailed = false
                 val size = result.painter.intrinsicSize
                 zoomState.updateImageSize(Size(size.width, size.height))
                 onImageReady()

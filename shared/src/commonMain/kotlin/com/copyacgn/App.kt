@@ -51,6 +51,7 @@ import com.copyacgn.data.provider.MockProvider
 import com.copyacgn.data.provider.bangumi.BangumiProvider
 import com.copyacgn.data.repository.InMemoryProviderNetworkSettingsRepository
 import com.copyacgn.data.repository.SettingsLibraryRepository
+import com.copyacgn.data.repository.SettingsBrowseHistoryRepository
 import com.copyacgn.data.repository.SettingsProgressRepository
 import com.copyacgn.data.repository.SettingsReaderPreferencesRepository
 import com.copyacgn.domain.model.ContentId
@@ -131,6 +132,7 @@ fun App(
 
     val localSettings = remember { Settings() }
     val libraryRepository = remember(localSettings) { SettingsLibraryRepository(localSettings) }
+    val browseHistoryRepository = remember(localSettings) { SettingsBrowseHistoryRepository(localSettings) }
     val progressRepository = remember(localSettings) { SettingsProgressRepository(localSettings) }
     val readerPreferencesRepository = remember(localSettings) { SettingsReaderPreferencesRepository(localSettings) }
 
@@ -167,6 +169,7 @@ fun App(
             autoLoadCatalog = false,
             libraryRepository = libraryRepository,
             progressRepository = progressRepository,
+            browseHistoryRepository = browseHistoryRepository,
         )
     }
     val homeController = remember(controller) { controller.newHomeController(scope) }
@@ -699,6 +702,7 @@ private fun MainScaffold(
                     onOpenAppearance = onOpenAppearance,
                     onOpenAbout = onOpenAbout,
                     onOpenLocalVideos = onOpenLocalVideos,
+                    onOpenWork = { onOpenDetail(it.id) },
                 )
             }
         }

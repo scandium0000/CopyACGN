@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.time.ExperimentalTime
 
 enum class AppTab(val label: String) { HOME("首页"), CATEGORY("分类"), RANK("排行"), LIBRARY("收藏"), PROFILE("我的") }
 
@@ -29,6 +30,7 @@ data class AppUiState(
     val catalog: List<WorkSummary> = emptyList(),
     val detail: WorkDetail? = null,
     val library: List<LibraryEntry> = emptyList(),
+    val browseHistory: List<BrowseHistoryEntry> = emptyList(),
     val progress: Map<ContentId, ReadingProgress> = emptyMap(),
     val query: String = "",
     val searchResults: List<WorkSummary> = emptyList(),
@@ -57,6 +59,7 @@ class AppController(
     private val providerRegistry: ProviderRegistry,
     initialProviderId: ProviderId,
     private val autoLoadCatalog: Boolean = true,
+    private val browseHistoryRepository: BrowseHistoryRepository = InMemoryBrowseHistoryRepository(),
 ) {
     constructor(scope: CoroutineScope) : this(scope, listOf(MockProvider()), autoLoadCatalog = true)
 
@@ -66,6 +69,7 @@ class AppController(
         autoLoadCatalog: Boolean = true,
         libraryRepository: LibraryRepository = InMemoryLibraryRepository(),
         progressRepository: ProgressRepository = InMemoryProgressRepository(),
+        browseHistoryRepository: BrowseHistoryRepository = InMemoryBrowseHistoryRepository(),
     ) : this(
         scope,
         ProviderCatalogRepository(ProviderRegistry(providers)),
@@ -74,6 +78,7 @@ class AppController(
         ProviderRegistry(providers),
         providers.first().descriptor.id,
         autoLoadCatalog,
+        browseHistoryRepository,
     )
 
     private val initialDescriptor = providerRegistry.get(initialProviderId).descriptor
@@ -120,6 +125,11 @@ class AppController(
         scope.launch {
             progressRepository.observeAll().collect { values ->
                 _state.update { it.copy(progress = values.associateBy { progress -> progress.contentId }) }
+            }
+        }
+        scope.launch {
+            browseHistoryRepository.observeEntries().collect { entries ->
+                _state.update { it.copy(browseHistory = entries) }
             }
         }
         if (autoLoadCatalog) refreshCatalog()
@@ -269,6 +279,7 @@ class AppController(
         }
     }
 
+    @OptIn(ExperimentalTime::class)
     fun openWork(contentId: ContentId) {
         val generation = ++detailGeneration
         val providerId = _state.value.currentProviderId
@@ -286,6 +297,9 @@ class AppController(
                 .onSuccess { detail ->
                     if (generation == detailGeneration) {
                         _state.update { it.copy(detail = detail, isDetailLoading = false) }
+                        browseHistoryRepository.record(
+                            BrowseHistoryEntry(detail.summary, kotlin.time.Clock.System.now().toEpochMilliseconds()),
+                        )
                     }
                 }
                 .onFailure { error ->

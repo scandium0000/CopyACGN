@@ -40,6 +40,7 @@ fun ProfileScreen(
     onOpenAppearance: () -> Unit,
     onOpenAbout: () -> Unit,
     onOpenLocalVideos: (() -> Unit)? = null,
+    onOpenWork: (com.copyacgn.domain.model.WorkSummary) -> Unit = {},
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -93,6 +94,23 @@ fun ProfileScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+            }
+        }
+
+        item {
+            ProfileGroup(title = "最近浏览 · ${state.browseHistory.size}") {
+                if (state.browseHistory.isEmpty()) {
+                    Text("浏览过的作品会自动保存在这里。", modifier = Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    state.browseHistory.take(8).forEach { entry ->
+                        ProfileActionRow(
+                            title = entry.summary.title,
+                            subtitle = when (entry.summary.type) { com.copyacgn.domain.model.ContentType.MANGA -> "漫画"; com.copyacgn.domain.model.ContentType.LIGHT_NOVEL -> "轻小说"; com.copyacgn.domain.model.ContentType.ANIME -> "动漫" },
+                            icon = { Text("◷", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary) },
+                            onClick = { onOpenWork(entry.summary) },
+                        )
+                    }
                 }
             }
         }

@@ -146,7 +146,7 @@ private fun LibraryWorkCard(
                         Icon(
                             Icons.Rounded.Star,
                             contentDescription = if (isPinned) "取消置顶" else "置顶作品",
-                            tint = if (isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = if (isPinned) androidx.compose.ui.graphics.Color(0xFFFFC107) else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
