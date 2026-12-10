@@ -7,6 +7,8 @@ plugins {
 }
 
 dependencies {
+    // Explicit JUnit 4 API for Android instrumentation tests.
+    androidTestImplementation("junit:junit:4.13.2")
     implementation(projects.shared)
     implementation(libs.androidx.activity.compose)
     implementation(libs.compose.uiToolingPreview)

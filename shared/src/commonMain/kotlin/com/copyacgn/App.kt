@@ -51,11 +51,14 @@ import com.copyacgn.data.repository.SettingsProgressRepository
 import com.copyacgn.data.repository.SettingsReaderPreferencesRepository
 import com.copyacgn.domain.model.ContentId
 import com.copyacgn.domain.model.ContentType
-import com.copyacgn.domain.model.EpisodeId
-import com.copyacgn.domain.model.PlaybackRequest
-import com.copyacgn.domain.model.PlaybackSource
-import com.copyacgn.domain.model.SeasonId
+import com.copyacgn.domain.model.ContentStructure
+import com.copyacgn.domain.model.Episode
 import com.copyacgn.domain.model.ProviderId
+import com.copyacgn.domain.playback.AnimePlaybackAttempt
+import com.copyacgn.domain.playback.AnimePlaybackCoordinator
+import com.copyacgn.domain.playback.AnimePlaybackPlanner
+import com.copyacgn.domain.playback.AnimePlaybackResolution
+import com.copyacgn.domain.playback.AnimePlaybackTarget
 import com.copyacgn.ui.components.ErrorBanner
 import com.copyacgn.ui.components.LoadingState
 import com.copyacgn.ui.screens.AboutScreen
@@ -89,7 +92,6 @@ import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
 import kotlinx.serialization.Serializable
 import com.russhwolf.settings.Settings
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
@@ -127,7 +129,7 @@ import kotlin.time.ExperimentalTime
 @Composable
 fun App(
     onOpenLocalVideos: (() -> Unit)? = null,
-    onPlayOnlineVideo: ((PlaybackSource, String, String, String) -> Unit)? = null,
+    onPlayOnlineVideo: ((AnimePlaybackCoordinator, AnimePlaybackAttempt, String) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val navController = rememberNavController()
@@ -355,52 +357,87 @@ fun App(
                 }
                 composable<AnimePlaybackRoute> { entry ->
                     val route = entry.toRoute<AnimePlaybackRoute>()
-                    val playbackRequest = remember(route.contentId, route.episodeId, route.lineId) {
-                        PlaybackRequest(
-                            contentId = ContentId(route.contentId),
-                            episodeId = EpisodeId(route.episodeId),
-                            lineId = SeasonId(route.lineId),
-                            providerPath = route.providerPath,
-                        )
+                    val animeStructure = state.detail?.structure as? ContentStructure.Anime
+                    val playbackPlan = remember(animeStructure, route.contentId, route.episodeId, route.lineId) {
+                        val structure = animeStructure ?: return@remember null
+                        val line = structure.lines.firstOrNull { it.id.value == route.lineId }
+                        val episode = structure.episodes.firstOrNull {
+                            it.id.value == route.episodeId && it.lineId.value == route.lineId
+                        }
+                        if (line == null || episode == null) return@remember null
+                        val target = AnimePlaybackTarget(line, episode)
+                        target to AnimePlaybackPlanner.candidates(structure, ContentId(route.contentId), target)
                     }
-                    var playbackSource by remember(playbackRequest) { mutableStateOf<PlaybackSource?>(null) }
-                    var isResolvingPlayback by remember(playbackRequest) { mutableStateOf(false) }
-                    var playbackError by remember(playbackRequest) { mutableStateOf<String?>(null) }
-                    var playbackRetry by remember(playbackRequest) { mutableStateOf(0) }
+                    var playbackRetry by remember(route.contentId, route.episodeId, route.lineId) { mutableStateOf(0) }
+                    val coordinator = remember(playbackPlan, playbackRetry) {
+                        playbackPlan?.let { (_, candidates) ->
+                            AnimePlaybackCoordinator(candidates, builtInProvider::resolvePlayback)
+                        }
+                    }
+                    var isResolvingPlayback by remember(coordinator) { mutableStateOf(true) }
+                    var playbackError by remember(coordinator) { mutableStateOf<String?>(null) }
+                    var handedOff by remember(coordinator) { mutableStateOf(false) }
 
-                    LaunchedEffect(playbackRequest, state.currentProviderId, playbackRetry) {
-                        playbackSource = null
+                    DisposableEffect(coordinator) {
+                        onDispose {
+                            if (!handedOff) coordinator?.close()
+                        }
+                    }
+                    LaunchedEffect(coordinator, playbackRetry) {
+                        isResolvingPlayback = true
                         playbackError = null
-                        if (state.currentProviderId != BuiltInProvider.PROVIDER_ID) {
-                            isResolvingPlayback = false
-                            playbackError = "当前选择的数据源没有接入 CopyACGN 的番剧播放解析器。"
-                        } else {
-                            isResolvingPlayback = true
-                            try {
-                                playbackSource = builtInProvider.resolvePlayback(playbackRequest)
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (failure: Throwable) {
-                                playbackError = failure.message ?: "播放源解析失败，请稍后重试。"
-                            } finally {
+                        when {
+                            state.currentProviderId != BuiltInProvider.PROVIDER_ID -> {
                                 isResolvingPlayback = false
+                                playbackError = "当前选择的数据源没有接入 CopyACGN 的番剧播放解析器。"
+                            }
+                            onPlayOnlineVideo == null -> {
+                                isResolvingPlayback = false
+                                playbackError = "当前平台暂不支持原生联网播放。"
+                            }
+                            coordinator == null -> {
+                                isResolvingPlayback = false
+                                playbackError = "当前分集信息已失效，请返回作品详情刷新后重试。"
+                            }
+                            else -> when (val result = coordinator.resolveNextPlayable()) {
+                                is AnimePlaybackResolution.Ready -> {
+                                    isResolvingPlayback = false
+                                    handedOff = true
+                                    onPlayOnlineVideo.invoke(
+                                        coordinator,
+                                        result.attempt,
+                                        "${route.workTitle} - ${route.episodeTitle}",
+                                    )
+                                    // The native Activity now owns the session. Back returns to Detail, not this route.
+                                    navController.popBackStack()
+                                }
+                                is AnimePlaybackResolution.Exhausted -> {
+                                    isResolvingPlayback = false
+                                    playbackError = buildString {
+                                        append("已按顺序尝试 ${result.attemptedLines} 条线路。")
+                                        result.lastError?.takeIf(String::isNotBlank)?.let {
+                                            append("最后错误：")
+                                            append(it)
+                                        }
+                                    }
+                                }
+                                AnimePlaybackResolution.Closed -> Unit
+                                AnimePlaybackResolution.AlreadyPlaying,
+                                AnimePlaybackResolution.AlreadyResolving,
+                                -> {
+                                    isResolvingPlayback = false
+                                    playbackError = "播放会话状态异常，请重试。"
+                                }
                             }
                         }
                     }
 
                     AnimePlaybackScreen(
-                        contentId = route.contentId,
-                        episodeId = route.episodeId,
-                        lineId = route.lineId,
                         workTitle = route.workTitle,
                         episodeTitle = route.episodeTitle,
                         lineTitle = route.lineTitle,
-                        providerPath = route.providerPath,
-                        playbackSource = playbackSource,
                         isResolving = isResolvingPlayback,
                         resolutionError = playbackError,
-                        canPlay = onPlayOnlineVideo != null,
-                        onPlay = { playbackSource?.let { onPlayOnlineVideo?.invoke(it, route.contentId, route.episodeId, "${route.workTitle} - ${route.episodeTitle}") } },
                         onRetry = { playbackRetry++ },
                         onBack = { navController.popBackStack() },
                     )

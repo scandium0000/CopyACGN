@@ -120,10 +120,11 @@ private fun DetailContent(
     val work = detail.summary
     val inLibrary = work.id in state.libraryIds
     val readingTarget = resolveDetailReadingTarget(detail, state.progress[work.id])
+    val animeStructure = detail.structure as? ContentStructure.Anime
+    val animePlaybackTarget = animeStructure?.let(::defaultAnimePlaybackTarget)
     var reverseOrder by rememberSaveable(work.id.value) { mutableStateOf(false) }
     var descriptionExpanded by rememberSaveable(work.id.value) { mutableStateOf(false) }
     val orderedChapters = detail.structure.chapters.let { if (reverseOrder) it.asReversed() else it }
-    val animeStructure = detail.structure as? ContentStructure.Anime
     val orderedLines = animeStructure?.lines
         ?.let { if (reverseOrder) it.asReversed() else it }
         .orEmpty()
@@ -227,17 +228,31 @@ private fun DetailContent(
                 OutlinedButton(onClick = onToggleLibrary, modifier = Modifier.weight(0.9f)) {
                     Icon(if (inLibrary) Icons.Rounded.Check else Icons.Rounded.Add, contentDescription = null)
                     Spacer(Modifier.width(7.dp))
-                    Text(if (inLibrary) "已加入书架" else "加入书架", maxLines = 1)
+                    Text(detailCollectionLabel(work.type, inLibrary), maxLines = 1)
                 }
                 Button(
-                    onClick = { readingTarget?.let { onOpenReading(it.type, it.sectionId) } },
+                    onClick = {
+                        if (animeStructure != null) {
+                            animePlaybackTarget?.let { target ->
+                                onOpenEpisode(work.id, target.episode, target.line)
+                            }
+                        } else {
+                            readingTarget?.let { onOpenReading(it.type, it.sectionId) }
+                        }
+                    },
                     modifier = Modifier.weight(1.1f),
-                    enabled = readingTarget != null,
+                    enabled = if (animeStructure != null) animePlaybackTarget != null else readingTarget != null,
                 ) {
                     Icon(Icons.Rounded.PlayArrow, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        displaySourceText(readingTarget?.label ?: "暂无可读内容"),
+                        displaySourceText(
+                            when {
+                                animeStructure != null && animePlaybackTarget != null -> "播放视频"
+                                animeStructure != null -> "暂无可播放剧集"
+                                else -> readingTarget?.label ?: "暂无可读内容"
+                            },
+                        ),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -365,7 +380,7 @@ private fun DetailContent(
         item {
             Text(
                 text = if (detail.structure is ContentStructure.Anime) {
-                    "已支持选择具体分集并进入独立播放请求页；源站播放解析将在后续阶段接入。"
+                    "选择剧集后会自动解析并启动播放器；当前线路不可用时按顺序尝试同集的其他线路。"
                 } else {
                     "漫画和轻小说章节已接入阅读器；阅读位置会自动保存并支持继续阅读。"
                 },

@@ -21,6 +21,7 @@ import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.TextView
 import android.widget.Toast
+import androidx.annotation.VisibleForTesting
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -34,17 +35,37 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.copyacgn.domain.model.PlaybackProtocol
+import com.copyacgn.domain.model.PlaybackSource
+import com.copyacgn.domain.playback.AnimePlaybackAttempt
+import com.copyacgn.domain.playback.AnimePlaybackCoordinator
+import com.copyacgn.domain.playback.AnimePlaybackResolution
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
-/** Stable native Activity host for online Media3 playback. */
+/** Stable native Activity + PlayerView host with lifecycle-scoped multi-line fallback. */
 @OptIn(UnstableApi::class)
 class AnimeOnlinePlaybackActivity : Activity() {
     private var player: ExoPlayer? = null
     private var playerView: PlayerView? = null
+    private var topBar: View? = null
     private var speedButton: TextView? = null
     private var progressKey: String = ""
+    private var baselineResumePositionMs: Long = 0L
     private var pendingResumePositionMs: Long = 0L
     private var shouldResumeAfterStop = false
     private var currentSpeed = 1f
+    private var controlsVisible = true
+    private var sessionId: String? = null
+    private var coordinator: AnimePlaybackCoordinator? = null
+    private var currentAttemptId: Long? = null
+    private var currentAttemptStarted = false
+    private var resolvingNextLine = false
+    private var destroyed = false
+    private val playbackScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val progressPreferences by lazy {
         getSharedPreferences(PROGRESS_PREFERENCES, MODE_PRIVATE)
@@ -61,107 +82,212 @@ class AnimeOnlinePlaybackActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        val rawUri = intent.getStringExtra(EXTRA_URI)?.takeIf(String::isNotBlank)
-        val protocol = intent.getStringExtra(EXTRA_PROTOCOL).orEmpty().uppercase()
-        val title = intent.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "CopyACGN 在线播放" }
-        progressKey = intent.getStringExtra(EXTRA_PROGRESS_KEY)
-            ?.takeIf { it.isNotBlank() && it.length <= 512 && it.none { ch -> ch.code < 0x20 } }
-            .orEmpty()
-
-        val parsedUri = rawUri?.let(Uri::parse)
-        if (parsedUri == null || parsedUri.scheme !in setOf("http", "https") || parsedUri.host.isNullOrBlank()) {
-            Toast.makeText(this, "播放地址无效。", Toast.LENGTH_LONG).show()
+        sessionId = intent.getStringExtra(EXTRA_SESSION_ID)
+        val session = sessionId?.let(AnimePlaybackSessionRegistry::get)
+        if (sessionId != null && session == null) {
+            Toast.makeText(this, "播放会话已失效，请返回作品详情重新播放。", Toast.LENGTH_LONG).show()
             finish()
             return
         }
+        coordinator = session?.coordinator
+        val title = session?.title ?: intent.getStringExtra(EXTRA_TITLE)
+            .orEmpty().ifBlank { "CopyACGN 在线播放" }
+        progressKey = session?.progressKey ?: intent.getStringExtra(EXTRA_PROGRESS_KEY)
+            ?.takeIf { it.isNotBlank() && it.length <= 512 && it.none { ch -> ch.code < 0x20 } }
+            .orEmpty()
+        baselineResumePositionMs = loadSavedPosition()
+        pendingResumePositionMs = baselineResumePositionMs
 
+        // Keep the previously stable Activity + PlayerView startup and create DecorView first.
+        setContentView(buildPlayerLayout(title))
+        // V1-B.4.3: synchronize the custom top bar with Media3's initial controller state.
+        // Media3 may begin hidden without dispatching a visibility callback.
+        // Establish the real initial state after PlayerView is attached.
+        playerView?.let { currentPlayerView ->
+            onControllerVisibilityChanged(currentPlayerView.isControllerFullyVisible)
+        }
+
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        // Controls are shown by default, so system bars must also start visible.
+        scheduleSystemBars(controlsVisible = true)
+
+        // Tests still build the real PlayerView, but must not start a network request.
+        if (intent.getBooleanExtra(EXTRA_SKIP_SOURCE_FOR_TEST, false)) return
+
+        if (session != null) {
+            startAttempt(session.initialAttempt)
+        } else {
+            val legacySource = readLegacySource()
+            if (legacySource == null) {
+                Toast.makeText(this, "播放地址无效。", Toast.LENGTH_LONG).show()
+                finish()
+            } else {
+                startSource(legacySource, attempt = null)
+            }
+        }
+    }
+
+    private fun readLegacySource(): PlaybackSource? {
+        val rawUri = intent.getStringExtra(EXTRA_URI)?.takeIf(String::isNotBlank) ?: return null
+        val parsedUri = Uri.parse(rawUri)
+        if (parsedUri.scheme !in setOf("http", "https") || parsedUri.host.isNullOrBlank()) return null
         val headerPairs = intent.getStringArrayListExtra(EXTRA_HEADERS).orEmpty()
         val headers = buildMap {
             var index = 0
             while (index + 1 < headerPairs.size) {
                 val name = headerPairs[index].trim()
                 val value = headerPairs[index + 1]
-                if (name.isNotBlank() && name.length <= 128 && name.none { it == '\r' || it == '\n' } &&
-                    value.length <= 4_096 && value.none { it == '\r' || it == '\n' }
-                ) {
-                    put(name, value)
-                }
+                if (validHeader(name, value)) put(name, value)
                 index += 2
             }
         }
+        val protocol = runCatching {
+            PlaybackProtocol.valueOf(intent.getStringExtra(EXTRA_PROTOCOL).orEmpty().uppercase())
+        }.getOrDefault(PlaybackProtocol.UNKNOWN)
+        return PlaybackSource(
+            uri = rawUri,
+            protocol = protocol,
+            displayName = "直接播放源",
+            mimeType = intent.getStringExtra(EXTRA_MIME_TYPE),
+            requestHeaders = headers,
+        )
+    }
 
+    private fun startAttempt(attempt: AnimePlaybackAttempt) {
+        if (destroyed || isFinishing || coordinator?.phase == AnimePlaybackCoordinator.Phase.CLOSED) return
+        startSource(attempt.source, attempt)
+    }
+
+    private fun startSource(source: PlaybackSource, attempt: AnimePlaybackAttempt?) {
+        releaseCurrentPlayer()
+        currentAttemptId = attempt?.id
+        currentAttemptStarted = false
+        // A failed line never contributes a new resume position to its replacement.
+        pendingResumePositionMs = baselineResumePositionMs
+
+        val parsedUri = Uri.parse(source.uri)
+        if (parsedUri.scheme !in setOf("http", "https") || parsedUri.host.isNullOrBlank()) {
+            handlePlaybackFailure(attempt, "播放地址无效。")
+            return
+        }
+        val headers = source.requestHeaders.filter { (name, value) -> validHeader(name.trim(), value) }
         val httpFactory = DefaultHttpDataSource.Factory()
             .setUserAgent("CopyACGN/1.1 (Android Media3)")
             .setDefaultRequestProperties(headers)
             .setAllowCrossProtocolRedirects(false)
-
         val mediaItemBuilder = MediaItem.Builder()
             .setUri(parsedUri)
-            .setMediaMetadata(MediaMetadata.Builder().setTitle(title).build())
-        intent.getStringExtra(EXTRA_MIME_TYPE)?.takeIf(String::isNotBlank)?.let { mediaItemBuilder.setMimeType(it) }
-        if (protocol == "HLS") mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
+            .setMediaMetadata(MediaMetadata.Builder().setTitle(intent.getStringExtra(EXTRA_TITLE) ?: "CopyACGN").build())
+        source.mimeType?.takeIf(String::isNotBlank)?.let(mediaItemBuilder::setMimeType)
+        if (source.protocol == PlaybackProtocol.HLS) mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
         val mediaItem = mediaItemBuilder.build()
 
         val exoPlayer = ExoPlayer.Builder(this).build().apply {
             setSeekBackIncrementMs(SEEK_INCREMENT_MS)
             setSeekForwardIncrementMs(SEEK_INCREMENT_MS)
             setHandleAudioBecomingNoisy(true)
+            setPlaybackParameters(PlaybackParameters(currentSpeed))
         }
         player = exoPlayer
-        pendingResumePositionMs = loadSavedPosition()
-
+        playerView?.player = exoPlayer
         exoPlayer.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                Toast.makeText(
-                    this@AnimeOnlinePlaybackActivity,
-                    error.toFriendlyPlaybackMessage(),
-                    Toast.LENGTH_LONG,
-                ).show()
+                if (!isCurrentCallback(attempt)) return
+                handlePlaybackFailure(attempt, error.toFriendlyPlaybackMessage())
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_READY && pendingResumePositionMs > 0L) {
-                    val duration = exoPlayer.duration
-                    if (duration != C.TIME_UNSET && duration > 0L) {
-                        val saved = pendingResumePositionMs
-                        pendingResumePositionMs = 0L
-                        if (saved < (duration - RESUME_END_GUARD_MS).coerceAtLeast(0L)) {
-                            exoPlayer.seekTo(saved)
-                            Toast.makeText(
-                                this@AnimeOnlinePlaybackActivity,
-                                "已恢复上次播放进度",
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        } else {
-                            clearSavedPosition()
-                        }
-                    }
+                if (!isCurrentCallback(attempt)) return
+                if (playbackState == Player.STATE_READY) {
+                    restoreSavedPosition(exoPlayer)
+                    // READY proves Media3 loaded and initialized this attempt; resolution alone does not.
+                    val accepted = attempt == null || coordinator?.onPlaybackStarted(attempt.id) == true
+                    if (accepted) currentAttemptStarted = true
                 }
                 if (playbackState == Player.STATE_ENDED) clearSavedPosition()
             }
         })
 
-        when (protocol) {
-            "HLS" -> exoPlayer.setMediaSource(HlsMediaSource.Factory(httpFactory).createMediaSource(mediaItem))
-            "PROGRESSIVE" -> exoPlayer.setMediaItem(mediaItem)
+        when (source.protocol) {
+            PlaybackProtocol.HLS -> exoPlayer.setMediaSource(HlsMediaSource.Factory(httpFactory).createMediaSource(mediaItem))
+            PlaybackProtocol.PROGRESSIVE -> exoPlayer.setMediaItem(mediaItem)
             else -> {
-                exoPlayer.release()
-                player = null
-                Toast.makeText(this, "当前播放格式暂未接入 Media3。", Toast.LENGTH_LONG).show()
-                finish()
+                handlePlaybackFailure(attempt, "当前播放格式暂未接入 Media3。")
                 return
             }
         }
-
-        // Keep the playback host on the previously working Activity + PlayerView path.
-        setContentView(buildPlayerLayout(exoPlayer, title))
-        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        // Defer system-bar changes until the DecorView is attached to the window.
-        // Accessing Window.insetsController during Activity.onCreate can crash on API 30+.
-        scheduleImmersiveMode()
-
         exoPlayer.prepare()
         exoPlayer.playWhenReady = true
+    }
+
+    private fun isCurrentCallback(attempt: AnimePlaybackAttempt?): Boolean =
+        !destroyed && currentAttemptId == attempt?.id
+
+    private fun handlePlaybackFailure(attempt: AnimePlaybackAttempt?, message: String) {
+        if (destroyed || isFinishing) return
+        if (attempt == null) {
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+            return
+        }
+        val activeCoordinator = coordinator ?: return
+        if (!activeCoordinator.onPlaybackFailed(attempt.id, message)) {
+            if (isCurrentCallback(attempt)) Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+            return
+        }
+        releaseCurrentPlayer()
+        if (resolvingNextLine) return
+        resolvingNextLine = true
+        Toast.makeText(
+            this,
+            "${attempt.candidate.line.title}不可用，正在自动尝试下一条线路。",
+            Toast.LENGTH_SHORT,
+        ).show()
+        playbackScope.launch {
+            when (val result = activeCoordinator.resolveNextPlayable()) {
+                is AnimePlaybackResolution.Ready -> {
+                    resolvingNextLine = false
+                    if (!destroyed && !isFinishing) startAttempt(result.attempt)
+                }
+                is AnimePlaybackResolution.Exhausted -> {
+                    resolvingNextLine = false
+                    if (!destroyed) {
+                        val detail = result.lastError?.takeIf(String::isNotBlank)?.let { "最后错误：$it" }.orEmpty()
+                        Toast.makeText(
+                            this@AnimeOnlinePlaybackActivity,
+                            "已尝试全部 ${result.attemptedLines} 条线路，仍无法播放。$detail",
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                }
+                AnimePlaybackResolution.Closed -> resolvingNextLine = false
+                AnimePlaybackResolution.AlreadyPlaying,
+                AnimePlaybackResolution.AlreadyResolving,
+                -> {
+                    resolvingNextLine = false
+                    if (!destroyed) Toast.makeText(this@AnimeOnlinePlaybackActivity, message, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    private fun restoreSavedPosition(exoPlayer: ExoPlayer) {
+        if (pendingResumePositionMs <= 0L) return
+        val duration = exoPlayer.duration
+        if (duration == C.TIME_UNSET || duration <= 0L) return
+        val saved = pendingResumePositionMs
+        pendingResumePositionMs = 0L
+        if (saved < (duration - RESUME_END_GUARD_MS).coerceAtLeast(0L)) {
+            exoPlayer.seekTo(saved)
+            Toast.makeText(this, "已恢复上次播放进度", Toast.LENGTH_SHORT).show()
+        } else {
+            clearSavedPosition()
+        }
+    }
+
+    private fun releaseCurrentPlayer() {
+        playerView?.player = null
+        player?.release()
+        player = null
     }
 
     override fun onStart() {
@@ -191,39 +317,69 @@ class AnimeOnlinePlaybackActivity : Activity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) scheduleImmersiveMode()
+        if (hasFocus) scheduleSystemBars(controlsVisible)
     }
 
-    private fun scheduleImmersiveMode() {
+    private fun onControllerVisibilityChanged(visible: Boolean) {
+        controlsVisible = visible
+        topBar?.visibility = if (visible) View.VISIBLE else View.GONE
+        scheduleSystemBars(visible)
+    }
+
+    private fun scheduleSystemBars(controlsVisible: Boolean) {
         val decorView = window.decorView
+        // Never query Window.insetsController during Activity.onCreate; DecorView may not exist yet.
         decorView.post {
-            if (!isFinishing && !isDestroyed && decorView.isAttachedToWindow) {
-                enterImmersiveMode(decorView)
+            if (!destroyed && !isFinishing && !isDestroyed && decorView.isAttachedToWindow) {
+                applySystemBars(decorView, controlsVisible)
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun applySystemBars(decorView: View, controlsVisible: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            decorView.windowInsetsController?.let { controller ->
+                val bars = WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars()
+                if (controlsVisible) controller.show(bars) else controller.hide(bars)
+                controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
+        } else {
+            decorView.systemUiVisibility = if (controlsVisible) {
+                View.SYSTEM_UI_FLAG_VISIBLE
+            } else {
+                View.SYSTEM_UI_FLAG_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE
             }
         }
     }
 
     override fun onDestroy() {
+        destroyed = true
+        playbackScope.cancel()
         progressHandler.removeCallbacks(progressSaver)
         savePlaybackProgress()
-        playerView?.player = null
+        sessionId?.let(AnimePlaybackSessionRegistry::remove)
+        coordinator?.close()
+        coordinator = null
+        releaseCurrentPlayer()
         playerView = null
-        player?.release()
-        player = null
+        topBar = null
+        speedButton = null
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         super.onDestroy()
     }
 
-    private fun buildPlayerLayout(exoPlayer: ExoPlayer, title: String): FrameLayout {
+    private fun buildPlayerLayout(title: String): FrameLayout {
         val root = FrameLayout(this).apply {
             contentDescription = PLAYER_SURFACE_CONTENT_DESCRIPTION
             isFocusable = true
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
             setBackgroundColor(Color.BLACK)
         }
-
         val view = PlayerView(this).apply {
-            player = exoPlayer
             useController = true
             controllerAutoShow = true
             controllerShowTimeoutMs = 4_000
@@ -231,23 +387,21 @@ class AnimeOnlinePlaybackActivity : Activity() {
             resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
             setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
             keepScreenOn = true
+            setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
+                onControllerVisibilityChanged(visibility == View.VISIBLE)
+            })
         }
         playerView = view
-        root.addView(
-            view,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT,
-            ),
-        )
+        root.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
 
-        val topBar = LinearLayout(this).apply {
+        val controls = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(6), dp(3), dp(10), dp(3))
             background = ColorDrawable(Color.argb(155, 0, 0, 0))
+            contentDescription = PLAYER_TOP_BAR_CONTENT_DESCRIPTION
         }
-
+        topBar = controls
         val backButton = TextView(this).apply {
             text = "‹"
             textSize = 34f
@@ -258,8 +412,7 @@ class AnimeOnlinePlaybackActivity : Activity() {
             isFocusable = true
             setOnClickListener { finish() }
         }
-        topBar.addView(backButton, LinearLayout.LayoutParams(dp(44), dp(48)))
-
+        controls.addView(backButton, LinearLayout.LayoutParams(dp(44), dp(48)))
         val titleView = TextView(this).apply {
             text = title
             textSize = 15f
@@ -268,14 +421,13 @@ class AnimeOnlinePlaybackActivity : Activity() {
             ellipsize = android.text.TextUtils.TruncateAt.END
             gravity = Gravity.CENTER_VERTICAL
         }
-        topBar.addView(
+        controls.addView(
             titleView,
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
                 marginStart = dp(4)
                 marginEnd = dp(8)
             },
         )
-
         val speed = TextView(this).apply {
             text = "1.0×"
             textSize = 14f
@@ -288,15 +440,10 @@ class AnimeOnlinePlaybackActivity : Activity() {
             setOnClickListener { showSpeedMenu() }
         }
         speedButton = speed
-        topBar.addView(speed, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(44)))
-
+        controls.addView(speed, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(44)))
         root.addView(
-            topBar,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                dp(52),
-                Gravity.TOP,
-            ),
+            controls,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, dp(52), Gravity.TOP),
         )
         return root
     }
@@ -304,9 +451,7 @@ class AnimeOnlinePlaybackActivity : Activity() {
     private fun showSpeedMenu() {
         val anchor = speedButton ?: return
         val popup = PopupMenu(this, anchor)
-        SUPPORTED_SPEEDS.forEachIndexed { index, speed ->
-            popup.menu.add(Menu.NONE, index, index, "${speedLabel(speed)}×")
-        }
+        SUPPORTED_SPEEDS.forEachIndexed { index, speed -> popup.menu.add(Menu.NONE, index, index, "${speedLabel(speed)}×") }
         popup.setOnMenuItemClickListener { item ->
             val speed = SUPPORTED_SPEEDS.getOrNull(item.itemId) ?: return@setOnMenuItemClickListener false
             currentSpeed = speed
@@ -317,6 +462,10 @@ class AnimeOnlinePlaybackActivity : Activity() {
         popup.show()
     }
 
+    private fun validHeader(name: String, value: String): Boolean =
+        name.isNotBlank() && name.length <= 128 && name.none { it == '\r' || it == '\n' } &&
+            value.length <= 4_096 && value.none { it == '\r' || it == '\n' }
+
     private fun loadSavedPosition(): Long {
         if (progressKey.isBlank()) return 0L
         return progressPreferences.getLong(progressKey, 0L).coerceAtLeast(0L)
@@ -325,54 +474,48 @@ class AnimeOnlinePlaybackActivity : Activity() {
     private fun savePlaybackProgress() {
         val key = progressKey
         val activePlayer = player
-        if (key.isBlank() || activePlayer == null) return
-
+        if (key.isBlank() || activePlayer == null || !currentAttemptStarted) return
         val duration = activePlayer.duration
         val position = activePlayer.currentPosition.coerceAtLeast(0L)
         val reachedEnd = activePlayer.playbackState == Player.STATE_ENDED ||
-            (duration != C.TIME_UNSET && duration > 0L &&
-                position >= (duration - RESUME_END_GUARD_MS).coerceAtLeast(0L))
-        if (reachedEnd || position <= 2_000L) {
-            clearSavedPosition()
-        } else {
-            progressPreferences.edit().putLong(key, position).apply()
-        }
+            (duration != C.TIME_UNSET && duration > 0L && position >= (duration - RESUME_END_GUARD_MS).coerceAtLeast(0L))
+        if (reachedEnd || position <= 2_000L) clearSavedPosition()
+        else progressPreferences.edit().putLong(key, position).apply()
+        baselineResumePositionMs = if (reachedEnd || position <= 2_000L) 0L else position
     }
 
     private fun clearSavedPosition() {
+        baselineResumePositionMs = 0L
         if (progressKey.isNotBlank()) progressPreferences.edit().remove(progressKey).apply()
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
 
-    @Suppress("DEPRECATION")
-    private fun enterImmersiveMode(decorView: View) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            // Use the already-created DecorView rather than Window.insetsController.
-            // A nullable controller is a no-op, not a fatal Activity startup error.
-            decorView.windowInsetsController?.let { controller ->
-                controller.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
-                controller.systemBarsBehavior =
-                    WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            }
-        } else {
-            decorView.systemUiVisibility = (
-                View.SYSTEM_UI_FLAG_FULLSCREEN or
-                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
-                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
-                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                )
-        }
+    @VisibleForTesting
+    internal fun setControllerVisibleForTest(visible: Boolean) {
+        if (visible) playerView?.showController() else playerView?.hideController()
     }
 
+    @VisibleForTesting
+    internal fun setControllerAutoShowForTest(enabled: Boolean) {
+        playerView?.setControllerAutoShow(enabled)
+    }
+
+    @VisibleForTesting
+    internal fun isTopBarVisibleForTest(): Boolean = controlsVisible && topBar?.visibility == View.VISIBLE
+
     companion object {
+        const val EXTRA_SESSION_ID = "com.copyacgn.media.online.SESSION_ID"
         const val EXTRA_URI = "com.copyacgn.media.online.URI"
         const val EXTRA_TITLE = "com.copyacgn.media.online.TITLE"
         const val EXTRA_PROTOCOL = "com.copyacgn.media.online.PROTOCOL"
         const val EXTRA_MIME_TYPE = "com.copyacgn.media.online.MIME_TYPE"
         const val EXTRA_HEADERS = "com.copyacgn.media.online.HEADERS"
         const val EXTRA_PROGRESS_KEY = "com.copyacgn.media.online.PROGRESS_KEY"
+        @VisibleForTesting
+        internal const val EXTRA_SKIP_SOURCE_FOR_TEST = "com.copyacgn.media.online.SKIP_SOURCE_FOR_TEST"
         const val PLAYER_SURFACE_CONTENT_DESCRIPTION = "CopyACGN 在线播放器"
+        const val PLAYER_TOP_BAR_CONTENT_DESCRIPTION = "CopyACGN 播放器顶部栏"
 
         private const val PROGRESS_PREFERENCES = "copyacgn.online.playback.progress"
         private const val PROGRESS_SAVE_INTERVAL_MS = 5_000L
@@ -395,12 +538,12 @@ private fun speedLabel(speed: Float): String = when (speed) {
 private fun PlaybackException.toFriendlyPlaybackMessage(): String {
     val code = errorCodeName.uppercase()
     return when {
-        "NETWORK_CONNECTION" in code || "TIMEOUT" in code -> "网络连接不稳定或请求超时。请检查网络后重试。"
-        "BAD_HTTP_STATUS" in code -> "媒体服务器暂时无法提供视频资源，可能是源站状态或链接有效期导致。"
+        "NETWORK_CONNECTION" in code || "TIMEOUT" in code -> "网络连接不稳定或请求超时。"
+        "BAD_HTTP_STATUS" in code -> "媒体服务器暂时无法提供视频资源。"
         "DECODING_FORMAT_UNSUPPORTED" in code -> "设备暂不支持该视频的编码格式。"
-        "DECODING" in code -> "视频解码失败，请尝试其他播放线路。"
-        "PARSING_MANIFEST" in code -> "播放清单无法读取，可能是视频源暂时不可用。"
-        "PARSING" in code -> "媒体数据格式异常，无法继续播放。"
-        else -> "播放失败（$errorCodeName）。可以返回后更换播放线路。"
+        "DECODING" in code -> "视频解码失败。"
+        "PARSING_MANIFEST" in code -> "播放清单无法读取。"
+        "PARSING" in code -> "媒体数据格式异常。"
+        else -> "播放失败（$errorCodeName）。"
     }
 }

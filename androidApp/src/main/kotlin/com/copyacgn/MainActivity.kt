@@ -8,6 +8,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import com.copyacgn.media.local.LocalVideoLibraryActivity
 import com.copyacgn.media.online.AnimeOnlinePlaybackActivity
+import com.copyacgn.media.online.AnimePlaybackSession
+import com.copyacgn.media.online.AnimePlaybackSessionRegistry
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -16,17 +18,25 @@ class MainActivity : ComponentActivity() {
         setContent {
             App(
                 onOpenLocalVideos = { startActivity(Intent(this, LocalVideoLibraryActivity::class.java)) },
-                onPlayOnlineVideo = { source, contentId, episodeId, displayTitle ->
-                    val headers = ArrayList<String>()
-                    source.requestHeaders.forEach { (name, value) -> headers += name; headers += value }
-                    startActivity(Intent(this, AnimeOnlinePlaybackActivity::class.java).apply {
-                        putExtra(AnimeOnlinePlaybackActivity.EXTRA_URI, source.uri)
-                        putExtra(AnimeOnlinePlaybackActivity.EXTRA_TITLE, displayTitle)
-                        putExtra(AnimeOnlinePlaybackActivity.EXTRA_PROTOCOL, source.protocol.name)
-                        putExtra(AnimeOnlinePlaybackActivity.EXTRA_MIME_TYPE, source.mimeType)
-                        putExtra(AnimeOnlinePlaybackActivity.EXTRA_PROGRESS_KEY, "$contentId::$episodeId")
-                        putStringArrayListExtra(AnimeOnlinePlaybackActivity.EXTRA_HEADERS, headers)
-                    })
+                onPlayOnlineVideo = { coordinator, initialAttempt, displayTitle ->
+                    val contentId = initialAttempt.candidate.contentId.value
+                    val episodeId = initialAttempt.candidate.episode.id.value
+                    val sessionId = AnimePlaybackSessionRegistry.register(
+                        AnimePlaybackSession(
+                            coordinator = coordinator,
+                            initialAttempt = initialAttempt,
+                            title = displayTitle,
+                            progressKey = "$contentId::$episodeId",
+                        ),
+                    )
+                    try {
+                        startActivity(Intent(this, AnimeOnlinePlaybackActivity::class.java).apply {
+                            putExtra(AnimeOnlinePlaybackActivity.EXTRA_SESSION_ID, sessionId)
+                        })
+                    } catch (failure: Throwable) {
+                        AnimePlaybackSessionRegistry.cancel(sessionId)
+                        throw failure
+                    }
                 },
             )
         }
