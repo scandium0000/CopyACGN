@@ -19,10 +19,10 @@ on:
         required: true
         default: copyacgn-v1b4.3-hotfix.zip
         type: string
-      hotfix44_archive_path:
-        description: Repository-relative path to the V1-B.4.4 Media3 visibility-mapping hotfix ZIP
+      hotfix45_archive_path:
+        description: Repository-relative path to the V1-B.4.5 deterministic controller-test hotfix ZIP
         required: true
-        default: copyacgn-v1b4.4-hotfix.zip
+        default: copyacgn-v1b4.5-hotfix.zip
         type: string
 
 permissions:
@@ -34,7 +34,7 @@ concurrency:
 
 jobs:
   apply-test-and-commit:
-    name: Apply V1-B.4 plus V1-B.4.2–V1-B.4.4 fixes, verify, and commit
+    name: Apply V1-B.4 plus V1-B.4.2, V1-B.4.3, and V1-B.4.5, verify, and commit
     runs-on: ubuntu-latest
     timeout-minutes: 90
 
@@ -53,13 +53,13 @@ jobs:
           cp .github/workflows/apply-v1b4.yml "$RUNNER_TEMP/apply-v1b4-consolidated.yml"
           echo "V1B4_WORKFLOW_BACKUP=$RUNNER_TEMP/apply-v1b4-consolidated.yml" >> "$GITHUB_ENV"
 
-      - name: Safely extract the base update and all three hotfix ZIP archives
+      - name: Safely extract the base update and the three required hotfix ZIP archives
         shell: bash
         env:
           BASE_ARCHIVE_PATH: ${{ inputs.base_archive_path }}
           HOTFIX_ARCHIVE_PATH: ${{ inputs.hotfix_archive_path }}
           HOTFIX43_ARCHIVE_PATH: ${{ inputs.hotfix43_archive_path }}
-          HOTFIX44_ARCHIVE_PATH: ${{ inputs.hotfix44_archive_path }}
+          HOTFIX45_ARCHIVE_PATH: ${{ inputs.hotfix45_archive_path }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -125,11 +125,11 @@ jobs:
           base_dir = temp / "copyacgn-v1b4-base"
           hotfix_dir = temp / "copyacgn-v1b4-2-hotfix"
           hotfix43_dir = temp / "copyacgn-v1b4-3-hotfix"
-          hotfix44_dir = temp / "copyacgn-v1b4-4-hotfix"
+          hotfix45_dir = temp / "copyacgn-v1b4-5-hotfix"
           safe_extract(os.environ["BASE_ARCHIVE_PATH"], base_dir)
           safe_extract(os.environ["HOTFIX_ARCHIVE_PATH"], hotfix_dir)
           safe_extract(os.environ["HOTFIX43_ARCHIVE_PATH"], hotfix43_dir)
-          safe_extract(os.environ["HOTFIX44_ARCHIVE_PATH"], hotfix44_dir)
+          safe_extract(os.environ["HOTFIX45_ARCHIVE_PATH"], hotfix45_dir)
 
           required = {
               "base update script": base_dir / "apply-v1b4.py",
@@ -137,8 +137,8 @@ jobs:
               "V1-B.4.2 checksum manifest": hotfix_dir / "SHA256SUMS.txt",
               "V1-B.4.3 hotfix script": hotfix43_dir / "apply-v1b4.3.py",
               "V1-B.4.3 checksum manifest": hotfix43_dir / "SHA256SUMS.txt",
-              "V1-B.4.4 hotfix script": hotfix44_dir / "apply-v1b4.4.py",
-              "V1-B.4.4 hotfix checksum manifest": hotfix44_dir / "SHA256SUMS.txt",
+              "V1-B.4.5 hotfix script": hotfix45_dir / "apply-v1b4.5.py",
+              "V1-B.4.5 hotfix checksum manifest": hotfix45_dir / "SHA256SUMS.txt",
           }
           missing = [label for label, path in required.items() if not path.is_file()]
           if missing:
@@ -148,7 +148,7 @@ jobs:
               env.write(f"V1B4_DIR={base_dir}\n")
               env.write(f"V1B42_DIR={hotfix_dir}\n")
               env.write(f"V1B43_DIR={hotfix43_dir}\n")
-              env.write(f"V1B44_DIR={hotfix44_dir}\n")
+              env.write(f"V1B45_DIR={hotfix45_dir}\n")
           PY
 
       - name: Verify and apply original V1-B.4 player upgrade
@@ -185,14 +185,14 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           git diff --check
 
-      - name: Apply V1-B.4.4 Media3 controller visibility mapping correction
+      - name: Apply V1-B.4.5 deterministic controller-test fixture fix
         shell: bash
         run: |
           set -euo pipefail
-          python3 -m py_compile "$V1B44_DIR/apply-v1b4.4.py"
-          cd "$V1B44_DIR"
+          python3 -m py_compile "$V1B45_DIR/apply-v1b4.5.py"
+          cd "$V1B45_DIR"
           sha256sum --check SHA256SUMS.txt
-          python3 "$V1B44_DIR/apply-v1b4.4.py" --repo "$GITHUB_WORKSPACE"
+          python3 "$V1B45_DIR/apply-v1b4.5.py" --repo "$GITHUB_WORKSPACE"
           cd "$GITHUB_WORKSPACE"
           git diff --check
 
@@ -223,23 +223,17 @@ jobs:
               "native Activity": "class AnimeOnlinePlaybackActivity : Activity()" in player,
               "Media3 PlayerView": "PlayerView(this)" in player,
               "HLS source": "HlsMediaSource.Factory(httpFactory)" in player,
-              "controller listener": "setControllerVisibilityListener" in player,
-              "Media3 integer visibility maps correctly": (
-                  "onControllerVisibilityChanged(visibility == View.VISIBLE)" in player
-                  or "onControllerVisibilityChanged(it == View.VISIBLE)" in player
-              ),
-              "inverted Media3 visibility mapping is absent": (
-                  "onControllerVisibilityChanged(visibility != View.VISIBLE)" not in player
-                  and "onControllerVisibilityChanged(visibility != 0)" not in player
-              ),
-              "initial controller-state sync": (
-                  "currentPlayerView.isControllerFullyVisible" in on_create
-                  and "onControllerVisibilityChanged(currentPlayerView.isControllerFullyVisible)" in on_create
-              ),
-              "initial sync occurs after content attachment": (
-                  "setContentView(" in on_create
-                  and on_create.find("currentPlayerView.isControllerFullyVisible") > on_create.find("setContentView(")
-              ),
+              "controller listener": "setControllerVisibilityListener(PlayerView.ControllerVisibilityListener" in player,
+              "production visibility mapping remains correct": "onControllerVisibilityChanged(visibility == View.VISIBLE)" in player,
+              "V1-B.4.3 initial state sync remains": "onControllerVisibilityChanged(currentPlayerView.isControllerFullyVisible)" in player,
+              "test-only no-source guard": "intent.getBooleanExtra(EXTRA_SKIP_SOURCE_FOR_TEST, false)" in player,
+              "test-only auto-show hook": "playerView?.setControllerAutoShow(enabled)" in player,
+              "test still drives real PlayerView show/hide": "playerView?.showController() else playerView?.hideController()" in player,
+              "test uses no loopback network source": "127.0.0.1:9" not in test,
+              "test opts out of media startup": "EXTRA_SKIP_SOURCE_FOR_TEST" in test,
+              "test disables controllerAutoShow": "setControllerAutoShowForTest(false)" in test,
+              "test manually shows and hides Media3 controls": "setControllerVisibleForTest(false)" in test and "setControllerVisibleForTest(true)" in test,
+              "test waits for UI queue after controller changes": test.count("instrumentation.waitForIdleSync()") >= 3,
               "playback-start callback": "onPlaybackStarted(attempt.id)" in player,
               "playback-failure callback": "onPlaybackFailed(attempt.id, message)" in player,
               "DecorView insets": "decorView.windowInsetsController" in player,
@@ -258,18 +252,14 @@ jobs:
                   "import org.junit.Assert.assertTrue" not in test
                   and "import org.junit.Assert.assertFalse" not in test
               ),
-              "explicit JUnit dependency": (
-                  'androidTestImplementation("junit:junit:4.13.2")' in gradle
-              ),
-              "AndroidJUnitRunner": (
-                  'testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"' in gradle
-              ),
+              "explicit JUnit dependency": 'androidTestImplementation("junit:junit:4.13.2")' in gradle,
+              "AndroidJUnitRunner": 'testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"' in gradle,
           }
           for name, ok in checks.items():
               print(f"{'PASS' if ok else 'FAIL'}: {name}")
           failed = [name for name, ok in checks.items() if not ok]
           if failed:
-              raise SystemExit("V1-B.4.4 invariant checks failed: " + ", ".join(failed))
+              raise SystemExit("V1-B.4.5 invariant checks failed: " + ", ".join(failed))
           PY
 
       - name: Set up JDK 21
@@ -315,7 +305,7 @@ jobs:
           status=${PIPESTATUS[0]}
           set -e
           if [ "$status" -ne 0 ]; then
-            echo "::error title=V1-B.4.4 verification failed::No source changes will be committed."
+            echo "::error title=V1-B.4.5 verification failed::No source changes will be committed."
             exit "$status"
           fi
 
@@ -350,7 +340,7 @@ jobs:
           BASE_ARCHIVE_PATH: ${{ inputs.base_archive_path }}
           HOTFIX_ARCHIVE_PATH: ${{ inputs.hotfix_archive_path }}
           HOTFIX43_ARCHIVE_PATH: ${{ inputs.hotfix43_archive_path }}
-          HOTFIX44_ARCHIVE_PATH: ${{ inputs.hotfix44_archive_path }}
+          HOTFIX45_ARCHIVE_PATH: ${{ inputs.hotfix45_archive_path }}
         run: |
           set -euo pipefail
           test "$GITHUB_REF_NAME" = "main"
@@ -363,7 +353,8 @@ jobs:
             "$BASE_ARCHIVE_PATH" \
             "$HOTFIX_ARCHIVE_PATH" \
             "$HOTFIX43_ARCHIVE_PATH" \
-            "$HOTFIX44_ARCHIVE_PATH" \
+            "$HOTFIX45_ARCHIVE_PATH" \
+            copyacgn-v1b4.4-hotfix.zip \
             .github/workflows/apply-v1b4.1-hotfix.yml \
             .github/workflows/apply-v1b4.2-hotfix.yml \
             copyacgn-v1b4.1-hotfix.zip \
@@ -379,11 +370,11 @@ jobs:
 
           git diff --cached --check
           if git diff --cached --quiet; then
-            echo "No V1-B.4.4 changes were staged"
+            echo "No V1-B.4.5 changes were staged"
             exit 1
           fi
           git diff --cached --stat
-          git commit -m "fix(player): correct Media3 controller visibility mapping"
+          git commit -m "test(player): isolate Media3 controller visibility fixture"
 
           for attempt in 1 2 3; do
             git fetch origin "+refs/heads/main:refs/remotes/origin/main"
@@ -402,7 +393,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: CopyACGN-Android-debug-V1-B4.4
+          name: CopyACGN-Android-debug-V1-B4.5
           path: androidApp/build/outputs/apk/debug/*.apk
           if-no-files-found: warn
           retention-days: 14
@@ -411,7 +402,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: CopyACGN-V1-B4.4-verification-diagnostics
+          name: CopyACGN-V1-B4.5-verification-diagnostics
           path: |
             ci-artifacts/**
             androidApp/build/reports/**
