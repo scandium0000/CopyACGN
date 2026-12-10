@@ -44,7 +44,7 @@ jobs:
           runner_temp = Path(os.environ["RUNNER_TEMP"]).resolve()
           raw = os.environ.get("ARCHIVE_PATH", "").strip()
           relative = PurePosixPath(raw)
-          expected_zip_sha256 = "2f68893c0db0074a438cac6bc05544de34a6a6a8dbd5b3fa82388ff32e26d239"
+          expected_zip_sha256 = "e06ab0a65d7cce862ee381044c2c603bbf1d122cd74887eb889bbd248dae9e36"
           required = {
               "README.txt",
               "apply_player_update.py",
@@ -127,6 +127,7 @@ jobs:
           resolver="shared/src/commonMain/kotlin/com/copyacgn/data/provider/anime/DirectMediaSourceParser.kt"
 
           grep -Fq 'class AnimeOnlinePlaybackActivity : Activity()' "$player"
+          grep -Fq 'import android.content.pm.ActivityInfo' "$player"
           grep -Fq 'PlayerView(this)' "$player"
           grep -Fq 'HlsMediaSource.Factory(httpFactory)' "$player"
           grep -Fq 'setSeekBackIncrementMs(SEEK_INCREMENT_MS)' "$player"
