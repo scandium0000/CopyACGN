@@ -72,6 +72,8 @@ data class Episode(
     val title: String,
     val number: Int? = null,
     val durationMs: Long? = null,
+    /** Exact same-site public episode-page path supplied by the provider. */
+    val providerPath: String? = null,
 ) {
     /** Explicit domain-language alias: every episode belongs to one playback line. */
     val lineId: EpisodeLineId get() = seasonId

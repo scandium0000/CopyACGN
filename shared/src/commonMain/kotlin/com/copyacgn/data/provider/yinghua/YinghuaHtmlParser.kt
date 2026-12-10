@@ -109,10 +109,11 @@ internal object YinghuaHtmlParser {
             coverUrl = safeRemoteUrl(image?.attr("src").orEmpty()),
         )
 
-        // This intentionally reads episode labels and IDs only. It never follows episode links.
-        val episodeLinks = document.select("#video_list_li a[href^=\"/v/\"], .video_list_li a[href^=\"/v/\"]")
+        // Preserve the exact same-site episode href. Playback resolution uses this provider-declared path.
+        val episodeLinks = document.select("#video_list_li a[href], .video_list_li a[href]")
         val parsed = episodeLinks.mapNotNull { link ->
-            val match = episodePath.matchEntire(link.attr("href").trim()) ?: return@mapNotNull null
+            val providerPath = normalizeEpisodeHref(link.attr("href"), baseUri) ?: return@mapNotNull null
+            val match = episodePath.matchEntire(providerPath.substringBefore('?')) ?: return@mapNotNull null
             val (workId, line, number) = match.destructured
             if (workId != expectedWorkId) return@mapNotNull null
             val episodeNumber = number.toIntOrNull() ?: return@mapNotNull null
@@ -122,6 +123,7 @@ internal object YinghuaHtmlParser {
                 seasonId = SeasonId("$sourceId:$expectedWorkId:$lineNumber"),
                 title = link.text().trim().ifBlank { "第 $episodeNumber 集" },
                 number = episodeNumber,
+                providerPath = providerPath,
             )
         }.distinctBy { it.second.id }.sortedWith(compareBy({ it.first }, { it.second.number }, { it.second.id.value }))
         if (episodeLinks.isNotEmpty() && parsed.isEmpty()) invalid("$sourceName 分集链接结构与当前樱花模板不兼容。")
@@ -158,6 +160,28 @@ internal object YinghuaHtmlParser {
             "暂无搜索结果",
             "没有相关结果",
         ).any(visibleText::contains)
+    }
+
+    /** Accept relative or absolute hrefs only when they remain on the configured Sakura origin. */
+    private fun normalizeEpisodeHref(raw: String, baseUri: String): String? {
+        val value = raw.trim().substringBefore('#')
+        if (value.isBlank() || value.any { it.isWhitespace() || it.code < 0x20 }) return null
+        val baseAuthority = baseUri.substringAfter("://").substringBefore('/').lowercase()
+        val path = when {
+            value.startsWith("/") && !value.startsWith("//") -> value
+            value.startsWith("//") -> {
+                val authority = value.removePrefix("//").substringBefore('/').lowercase()
+                if (authority != baseAuthority) return null
+                "/" + value.removePrefix("//").substringAfter('/', "")
+            }
+            value.startsWith("https://", ignoreCase = true) -> {
+                val authority = value.substringAfter("://").substringBefore('/').lowercase()
+                if (authority != baseAuthority) return null
+                "/" + value.substringAfter("://").substringAfter('/', "")
+            }
+            else -> return null
+        }
+        return path.takeIf { episodePath.matches(it.substringBefore('?')) }?.substringBefore('?')
     }
 
     private fun metadataValue(text: String, label: String, following: List<String>): String {

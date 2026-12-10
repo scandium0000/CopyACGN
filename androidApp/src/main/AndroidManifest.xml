@@ -15,6 +15,10 @@
             android:name=".media.local.LocalVideoLibraryActivity"
             android:exported="false" />
         <activity
+            android:name=".media.online.AnimeOnlinePlaybackActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity
             android:exported="true"
             android:windowSoftInputMode="adjustResize"
             android:name=".MainActivity">

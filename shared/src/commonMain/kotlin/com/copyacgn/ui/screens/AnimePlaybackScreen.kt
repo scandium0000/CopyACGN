@@ -47,7 +47,10 @@ fun AnimePlaybackScreen(
     workTitle: String,
     episodeTitle: String,
     lineTitle: String,
+    providerPath: String? = null,
     playbackSource: PlaybackSource?,
+    canPlay: Boolean,
+    onPlay: () -> Unit,
     isResolving: Boolean,
     resolutionError: String?,
     onRetry: () -> Unit,
@@ -58,6 +61,7 @@ fun AnimePlaybackScreen(
             contentId = ContentId(contentId),
             episodeId = EpisodeId(episodeId),
             lineId = SeasonId(lineId),
+            providerPath = providerPath,
         )
     }
 
@@ -150,10 +154,11 @@ fun AnimePlaybackScreen(
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                             Text(
-                                "播放地址已保存在当前播放会话中。下一阶段接入 Media3 网络播放器。",
+                                "播放清单来自公开线路；实际媒体分段由 HLS 播放器按清单读取。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            Button(onClick = onPlay, enabled = canPlay) { Text(if (canPlay) "开始播放" else "当前平台暂不支持联网播放") }
                         }
                         else -> {
                             Text("等待播放解析", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)

@@ -46,6 +46,7 @@ class YinghuaHtmlParserTest {
         assertEquals(listOf(structure.lines[0].id, structure.lines[0].id, structure.lines[1].id), structure.episodes.map { it.lineId })
         assertEquals(listOf("第1集", "第2集", "线路二 第1集"), structure.episodes.map { it.title })
         assertEquals(listOf(1, 2, 1), structure.episodes.map { it.number })
+        assertEquals(listOf("/v/71106-1-1/", "/v/71106-1-2/", "/v/71106-2-1/"), structure.episodes.map { it.providerPath })
         assertTrue(structure.episodes.none { it.id.value.contains("99999") })
     }
 }

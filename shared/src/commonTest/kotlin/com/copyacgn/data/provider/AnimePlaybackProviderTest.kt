@@ -92,6 +92,7 @@ class AnimePlaybackProviderTest {
                     ContentId("yinghua:anime:71106"),
                     EpisodeId("yinghua:71106:2:4"),
                     SeasonId("yinghua:71106:2"),
+                    providerPath = "/v/71106-2-4/",
                 ),
             )
             assertEquals("https://cdn.example/episode.mp4", source.uri)

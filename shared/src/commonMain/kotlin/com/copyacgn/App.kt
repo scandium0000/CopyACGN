@@ -109,6 +109,7 @@ import kotlin.time.ExperimentalTime
     val workTitle: String,
     val episodeTitle: String,
     val lineTitle: String,
+    val providerPath: String? = null,
 )
 @Serializable data class ReaderRoute(
     val contentId: String,
@@ -124,7 +125,10 @@ import kotlin.time.ExperimentalTime
 
 @OptIn(ExperimentalTime::class)
 @Composable
-fun App(onOpenLocalVideos: (() -> Unit)? = null) {
+fun App(
+    onOpenLocalVideos: (() -> Unit)? = null,
+    onPlayOnlineVideo: ((PlaybackSource, String, String) -> Unit)? = null,
+) {
     val scope = rememberCoroutineScope()
     val navController = rememberNavController()
 
@@ -329,6 +333,7 @@ fun App(onOpenLocalVideos: (() -> Unit)? = null) {
                                         workTitle = work.title,
                                         episodeTitle = episode.title,
                                         lineTitle = line.title,
+                                        providerPath = episode.providerPath,
                                     ),
                                 )
                             }
@@ -355,6 +360,7 @@ fun App(onOpenLocalVideos: (() -> Unit)? = null) {
                             contentId = ContentId(route.contentId),
                             episodeId = EpisodeId(route.episodeId),
                             lineId = SeasonId(route.lineId),
+                            providerPath = route.providerPath,
                         )
                     }
                     var playbackSource by remember(playbackRequest) { mutableStateOf<PlaybackSource?>(null) }
@@ -389,9 +395,12 @@ fun App(onOpenLocalVideos: (() -> Unit)? = null) {
                         workTitle = route.workTitle,
                         episodeTitle = route.episodeTitle,
                         lineTitle = route.lineTitle,
+                        providerPath = route.providerPath,
                         playbackSource = playbackSource,
                         isResolving = isResolvingPlayback,
                         resolutionError = playbackError,
+                        canPlay = onPlayOnlineVideo != null,
+                        onPlay = { playbackSource?.let { onPlayOnlineVideo?.invoke(it, route.workTitle, route.episodeTitle) } },
                         onRetry = { playbackRetry++ },
                         onBack = { navController.popBackStack() },
                     )

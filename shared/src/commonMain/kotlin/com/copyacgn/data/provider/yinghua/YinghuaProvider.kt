@@ -141,18 +141,40 @@ class SakuraCompatibleAnimeProvider private constructor(
     override suspend fun resolvePlayback(request: PlaybackRequest): PlaybackSource {
         val workId = parseContentId(request.contentId)
         val identity = request.requireEpisodeIdentity(sourceId, workId)
-        // Ktor normalizes this route's encodedPath without a trailing slash.
-        // Keep the HTML base URL identical to the actual request URL so relative media URLs resolve correctly.
-        val path = "/v/$workId-${identity.lineNumber}-${identity.episodeNumber}"
+        val path = validateEpisodePath(request.providerPath, workId, identity.lineNumber, identity.episodeNumber)
         val pageUrl = baseUrl.trimEnd('/') + path
-        return get(path) { html ->
-            DirectMediaSourceParser.parseHtml(
-                html = html,
+        val episodeHtml = get(path) { it }
+
+        try {
+            return DirectMediaSourceParser.parseHtml(
+                html = episodeHtml,
                 baseUrl = pageUrl,
                 referer = pageUrl,
                 displayName = "$sourceName 公开播放源",
             )
+        } catch (failure: ProviderException) {
+            if (failure.reason != ProviderException.Reason.UNSUPPORTED_CAPABILITY) throw failure
+            val playerFrame = DirectMediaSourceParser.findPublicPlayerFrame(episodeHtml, pageUrl) ?: throw failure
+            return network.getExternalHtml(playerFrame, pageUrl) { frameHtml ->
+                DirectMediaSourceParser.parseHtml(
+                    html = frameHtml,
+                    baseUrl = playerFrame,
+                    referer = playerFrame,
+                    displayName = "$sourceName 公开 HLS 播放源",
+                )
+            }
         }
+    }
+
+    private fun validateEpisodePath(raw: String?, workId: String, line: Int, episode: Int): String {
+        val path = raw?.trim()?.takeIf { it.startsWith("/") && !it.startsWith("//") && it.length <= 2_048 }
+            ?: throw ProviderException(ProviderException.Reason.INVALID_DATA, "当前分集没有保存樱花详情页提供的真实分集链接，请返回详情页刷新后重试。", allowEndpointFailover = false)
+        val route = path.substringBefore('?').substringBefore('#')
+        val allowed = setOf("/v/$workId-$line-$episode", "/v/$workId-$line-$episode/")
+        if (route !in allowed || path.any { it.isWhitespace() || it.code < 0x20 }) {
+            throw ProviderException(ProviderException.Reason.INVALID_DATA, "樱花分集链接与当前作品、线路或集数不匹配。", allowEndpointFailover = false)
+        }
+        return route
     }
 
     override fun close() = client.close()

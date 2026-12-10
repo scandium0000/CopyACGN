@@ -17,6 +17,7 @@ dependencies {
     implementation(libs.compose.material.icons.core)
     implementation(libs.androidx.lifecycle.runtimeCompose)
     implementation(libs.media3.exoplayer)
+    implementation(libs.media3.exoplayer.hls)
     implementation(libs.media3.ui)
 
     // Android instrumentation test runner and JUnit 4 integration.

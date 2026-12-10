@@ -9,11 +9,17 @@ data class PlaybackRequest(
     val contentId: ContentId,
     val episodeId: EpisodeId,
     val lineId: EpisodeLineId,
+    /** Provider-declared public episode href; null for providers that do not need it. */
+    val providerPath: String? = null,
 ) {
     init {
         require(contentId.value.isNotBlank()) { "Playback content ID must not be blank." }
         require(episodeId.value.isNotBlank()) { "Playback episode ID must not be blank." }
         require(lineId.value.isNotBlank()) { "Playback line ID must not be blank." }
+        require(providerPath == null || (providerPath.startsWith("/") && !providerPath.startsWith("//") &&
+            providerPath.length <= 2_048 && providerPath.none { it.isWhitespace() || it.code < 0x20 })) {
+            "Playback provider path must be a bounded same-site path."
+        }
     }
 }
 

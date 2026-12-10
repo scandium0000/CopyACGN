@@ -235,6 +235,81 @@ class CloudNetwork(
         return readBodyLimited(response, maxBytes, charsetName)
     }
 
+    /** Fetches one public HTTPS player-frame page with bounded, validated HTTPS redirects. */
+    suspend fun <T> getExternalHtml(
+        rawUrl: String,
+        referer: String,
+        parser: (String) -> T,
+    ): T {
+        var current = validatePublicHttpsUrl(rawUrl)
+        val safeReferer = validatePublicHttpsUrl(referer)
+        repeat(MAX_EXTERNAL_REDIRECTS + 1) { redirectIndex ->
+            val response = try {
+                client.get(current.toString()) {
+                    header(HttpHeaders.Accept, "text/html,application/xhtml+xml")
+                    header("Referer", safeReferer.toString())
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Throwable) {
+                throw ProviderException(ProviderException.Reason.UNAVAILABLE, "公开播放器页面暂时无法访问。", failure, allowEndpointFailover = false)
+            }
+            if (response.status.value in 300..399) {
+                val location = response.headers[HttpHeaders.Location]
+                response.bodyAsChannel().cancel()
+                if (location.isNullOrBlank() || redirectIndex >= MAX_EXTERNAL_REDIRECTS) {
+                    throw ProviderException(ProviderException.Reason.UNAVAILABLE, "公开播放器页面重定向次数超出上限或缺少 Location。", allowEndpointFailover = false)
+                }
+                current = resolvePublicHttpsRedirect(current, location)
+                return@repeat
+            }
+            if (!response.status.isSuccess()) {
+                response.bodyAsChannel().cancel()
+                throw statusException(response.status)
+            }
+            val finalUrl = response.call.request.url
+            if (finalUrl.protocol.name != "https" || !finalUrl.host.equals(current.host, ignoreCase = true) || finalUrl.port != current.port) {
+                response.bodyAsChannel().cancel()
+                throw ProviderException(ProviderException.Reason.INVALID_DATA, "公开播放器页面跳转到未验证的站点，已拒绝。", allowEndpointFailover = false)
+            }
+            val body = readBodyLimited(response, MAX_HTML_BYTES)
+            if (body.isBlank()) throw ProviderException(ProviderException.Reason.UNAVAILABLE, "公开播放器页面返回空内容。", allowEndpointFailover = false)
+            return parser(body)
+        }
+        throw ProviderException(ProviderException.Reason.UNAVAILABLE, "公开播放器页面重定向次数超出上限。", allowEndpointFailover = false)
+    }
+
+    private fun resolvePublicHttpsRedirect(base: Url, rawLocation: String): Url {
+        val location = rawLocation.trim()
+        if (location.isBlank() || location.any { it.isWhitespace() || it.code < 0x20 }) {
+            throw ProviderException(ProviderException.Reason.INVALID_DATA, "播放器重定向地址无效。", allowEndpointFailover = false)
+        }
+        val origin = "https://${base.host}" + if (base.port != 443) ":${base.port}" else ""
+        val absolute = when {
+            location.startsWith("https://", ignoreCase = true) -> location
+            location.startsWith("http://", ignoreCase = true) -> throw ProviderException(ProviderException.Reason.INVALID_DATA, "播放器重定向试图降级到 HTTP，已拒绝。", allowEndpointFailover = false)
+            location.startsWith("//") -> "https:$location"
+            location.startsWith("/") -> origin + location
+            location.startsWith("?") -> origin + base.encodedPath + location
+            else -> origin + base.encodedPath.substringBeforeLast('/', "") + "/" + location
+        }
+        return validatePublicHttpsUrl(absolute)
+    }
+
+    private fun validatePublicHttpsUrl(rawUrl: String): Url {
+        val target = try { Url(rawUrl.trim()) } catch (failure: Throwable) {
+            throw ProviderException(ProviderException.Reason.INVALID_DATA, "播放器页面地址不是有效 URL。", failure, allowEndpointFailover = false)
+        }
+        val host = target.host.lowercase().trimEnd('.')
+        val looksLikeIp = host.contains(':') || host.matches(Regex("^[0-9.]+$"))
+        val forbiddenHost = host == "localhost" || host.endsWith(".localhost") || host.endsWith(".local") ||
+            host.endsWith(".internal") || host.endsWith(".lan") || host.endsWith(".home")
+        if (target.protocol.name != "https" || host.isBlank() || !host.contains('.') || looksLikeIp || forbiddenHost ||
+            target.port != 443 || !target.user.isNullOrEmpty() || !target.password.isNullOrEmpty() || target.fragment.isNotEmpty()
+        ) throw ProviderException(ProviderException.Reason.INVALID_DATA, "播放器页面必须来自公开 HTTPS 主机。", allowEndpointFailover = false)
+        return target
+    }
+
     private suspend fun <T> getText(
         channel: CloudChannel,
         path: String,
@@ -371,6 +446,7 @@ class CloudNetwork(
     companion object {
         private const val MAX_METADATA_BYTES = 4_000_000L
         private const val MAX_HTML_BYTES = 1_500_000L
+        private const val MAX_EXTERNAL_REDIRECTS = 3
         private const val MAX_READER_BYTES = 20_000_000L
         private val FAILOVER_REASONS = setOf(
             ProviderException.Reason.UNAVAILABLE,
