@@ -1,40 +1,25 @@
 # SPDX-License-Identifier: Apache-2.0
-name: Apply CopyACGN V1-B.4 anime playback upgrade
+name: Apply CopyACGN V1-B.4.6 direct episode playback regression and navigation fix
 
 on:
   workflow_dispatch:
     inputs:
-      base_archive_path:
-        description: Repository-relative path to the original V1-B.4 complete ZIP
+      update_archive_path:
+        description: Repository-relative path to the V1-B.4.6 direct-playback hotfix ZIP
         required: true
-        default: copyacgn-v1b4-complete.zip
-        type: string
-      hotfix_archive_path:
-        description: Repository-relative path to the V1-B.4.2 test compatibility hotfix ZIP
-        required: true
-        default: copyacgn-v1b4.2-hotfix.zip
-        type: string
-      hotfix43_archive_path:
-        description: Repository-relative path to the V1-B.4.3 Media3 initial-state hotfix ZIP
-        required: true
-        default: copyacgn-v1b4.3-hotfix.zip
-        type: string
-      hotfix45_archive_path:
-        description: Repository-relative path to the V1-B.4.5 deterministic controller-test hotfix ZIP
-        required: true
-        default: copyacgn-v1b4.5-hotfix.zip
+        default: copyacgn-v1b4.6-direct-playback-hotfix.zip
         type: string
 
 permissions:
   contents: write
 
 concurrency:
-  group: copyacgn-v1b4-playback-${{ github.ref }}
+  group: copyacgn-v1b4-direct-playback-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   apply-test-and-commit:
-    name: Apply V1-B.4 plus V1-B.4.2, V1-B.4.3, and V1-B.4.5, verify, and commit
+    name: Apply V1-B.4.6 playback regression repair and player navigation fix, verify, and commit
     runs-on: ubuntu-latest
     timeout-minutes: 90
 
@@ -45,21 +30,10 @@ jobs:
           ref: main
           fetch-depth: 0
 
-      - name: Preserve the consolidated V1-B.4 workflow
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -f .github/workflows/apply-v1b4.yml
-          cp .github/workflows/apply-v1b4.yml "$RUNNER_TEMP/apply-v1b4-consolidated.yml"
-          echo "V1B4_WORKFLOW_BACKUP=$RUNNER_TEMP/apply-v1b4-consolidated.yml" >> "$GITHUB_ENV"
-
-      - name: Safely extract the base update and the three required hotfix ZIP archives
+      - name: Safely extract the V1-B.4.6 update ZIP
         shell: bash
         env:
-          BASE_ARCHIVE_PATH: ${{ inputs.base_archive_path }}
-          HOTFIX_ARCHIVE_PATH: ${{ inputs.hotfix_archive_path }}
-          HOTFIX43_ARCHIVE_PATH: ${{ inputs.hotfix43_archive_path }}
-          HOTFIX45_ARCHIVE_PATH: ${{ inputs.hotfix45_archive_path }}
+          UPDATE_ARCHIVE_PATH: ${{ inputs.update_archive_path }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -71,195 +45,121 @@ jobs:
 
           repo = Path(os.environ["GITHUB_WORKSPACE"]).resolve()
           temp = Path(os.environ["RUNNER_TEMP"]).resolve()
+          raw = os.environ["UPDATE_ARCHIVE_PATH"].strip()
+          relative = PurePosixPath(raw)
+          if (
+              not raw
+              or "\n" in raw
+              or "\r" in raw
+              or relative.is_absolute()
+              or ".." in relative.parts
+              or "\\" in raw
+          ):
+              raise SystemExit(f"Archive path must be a safe repository-relative path: {raw!r}")
 
-          def safe_extract(raw: str, destination: Path) -> None:
-              raw = raw.strip()
-              relative = PurePosixPath(raw)
-              if (
-                  not raw
-                  or "\n" in raw
-                  or "\r" in raw
-                  or relative.is_absolute()
-                  or ".." in relative.parts
-                  or "\\" in raw
-              ):
-                  raise SystemExit(f"Archive path must be a safe repository-relative path: {raw!r}")
+          archive = (repo / Path(*relative.parts)).resolve()
+          if (
+              repo not in archive.parents
+              or not archive.is_file()
+              or archive.suffix.lower() != ".zip"
+          ):
+              raise SystemExit(f"V1-B.4.6 update ZIP was not found inside the repository: {raw}")
 
-              archive = (repo / Path(*relative.parts)).resolve()
-              if (
-                  repo not in archive.parents
-                  or not archive.is_file()
-                  or archive.suffix.lower() != ".zip"
-              ):
-                  raise SystemExit(f"Update ZIP not found inside the repository: {raw}")
+          destination = temp / "copyacgn-v1b4-6-hotfix"
+          shutil.rmtree(destination, ignore_errors=True)
+          destination.mkdir(parents=True, exist_ok=True)
+          with ZipFile(archive) as zf:
+              bad = zf.testzip()
+              if bad:
+                  raise SystemExit(f"ZIP integrity failure: {bad}")
+              for info in zf.infolist():
+                  name = info.filename
+                  member = PurePosixPath(name)
+                  mode = (info.external_attr >> 16) & 0xFFFF
+                  if (
+                      member.is_absolute()
+                      or ".." in member.parts
+                      or "\\" in name
+                      or stat.S_ISLNK(mode)
+                  ):
+                      raise SystemExit(f"Unsafe ZIP member: {name}")
+                  if info.flag_bits & 1:
+                      raise SystemExit(f"Encrypted ZIP member is not accepted: {name}")
+                  if info.is_dir():
+                      continue
+                  target = (destination / Path(*member.parts)).resolve()
+                  if destination.resolve() not in target.parents:
+                      raise SystemExit(f"ZIP member escapes extraction directory: {name}")
+                  target.parent.mkdir(parents=True, exist_ok=True)
+                  target.write_bytes(zf.read(info))
 
-              shutil.rmtree(destination, ignore_errors=True)
-              destination.mkdir(parents=True, exist_ok=True)
-              with ZipFile(archive) as zf:
-                  bad = zf.testzip()
-                  if bad:
-                      raise SystemExit(f"ZIP integrity failure in {raw}: {bad}")
-
-                  for info in zf.infolist():
-                      name = info.filename
-                      member = PurePosixPath(name)
-                      mode = (info.external_attr >> 16) & 0xFFFF
-                      if (
-                          member.is_absolute()
-                          or ".." in member.parts
-                          or "\\" in name
-                          or stat.S_ISLNK(mode)
-                      ):
-                          raise SystemExit(f"Unsafe ZIP member in {raw}: {name}")
-                      if info.flag_bits & 1:
-                          raise SystemExit(f"Encrypted ZIP member is not accepted: {name}")
-                      if info.is_dir():
-                          continue
-
-                      target = (destination / Path(*member.parts)).resolve()
-                      if destination.resolve() not in target.parents:
-                          raise SystemExit(f"ZIP member escapes extraction directory: {name}")
-                      target.parent.mkdir(parents=True, exist_ok=True)
-                      target.write_bytes(zf.read(info))
-
-          base_dir = temp / "copyacgn-v1b4-base"
-          hotfix_dir = temp / "copyacgn-v1b4-2-hotfix"
-          hotfix43_dir = temp / "copyacgn-v1b4-3-hotfix"
-          hotfix45_dir = temp / "copyacgn-v1b4-5-hotfix"
-          safe_extract(os.environ["BASE_ARCHIVE_PATH"], base_dir)
-          safe_extract(os.environ["HOTFIX_ARCHIVE_PATH"], hotfix_dir)
-          safe_extract(os.environ["HOTFIX43_ARCHIVE_PATH"], hotfix43_dir)
-          safe_extract(os.environ["HOTFIX45_ARCHIVE_PATH"], hotfix45_dir)
-
-          required = {
-              "base update script": base_dir / "apply-v1b4.py",
-              "V1-B.4.2 hotfix script": hotfix_dir / "apply-v1b4.2.py",
-              "V1-B.4.2 checksum manifest": hotfix_dir / "SHA256SUMS.txt",
-              "V1-B.4.3 hotfix script": hotfix43_dir / "apply-v1b4.3.py",
-              "V1-B.4.3 checksum manifest": hotfix43_dir / "SHA256SUMS.txt",
-              "V1-B.4.5 hotfix script": hotfix45_dir / "apply-v1b4.5.py",
-              "V1-B.4.5 hotfix checksum manifest": hotfix45_dir / "SHA256SUMS.txt",
-          }
-          missing = [label for label, path in required.items() if not path.is_file()]
+          required = (
+              destination / "apply-v1b4.6.py",
+              destination / "README.txt",
+              destination / "SHA256SUMS.txt",
+          )
+          missing = [path.name for path in required if not path.is_file()]
           if missing:
               raise SystemExit("Required ZIP contents missing: " + ", ".join(missing))
 
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
-              env.write(f"V1B4_DIR={base_dir}\n")
-              env.write(f"V1B42_DIR={hotfix_dir}\n")
-              env.write(f"V1B43_DIR={hotfix43_dir}\n")
-              env.write(f"V1B45_DIR={hotfix45_dir}\n")
+              env.write(f"V1B46_DIR={destination}\n")
           PY
 
-      - name: Verify and apply original V1-B.4 player upgrade
+      - name: Verify and apply the consolidated V1-B.4.6 playback and navigation fix
         shell: bash
         run: |
           set -euo pipefail
-          python3 "$V1B4_DIR/apply-v1b4.py" \
-            --repo "$GITHUB_WORKSPACE" \
-            --source-root "$V1B4_DIR"
-          git diff --check
-
-      - name: Verify and apply V1-B.4.2 test compatibility hotfix
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$V1B42_DIR"
+          python3 -m py_compile "$V1B46_DIR/apply-v1b4.6.py"
+          cd "$V1B46_DIR"
           sha256sum --check SHA256SUMS.txt
-          python3 "$V1B42_DIR/apply-v1b4.2.py" --repo "$GITHUB_WORKSPACE"
-          cd "$GITHUB_WORKSPACE"
-          # The original V1-B.4 ZIP also carries an older copy of this workflow.
-          # Restore the consolidated workflow so it remains the only V1-B.4 workflow.
-          install -D -m 0644 "$V1B4_WORKFLOW_BACKUP" \
-            "$GITHUB_WORKSPACE/.github/workflows/apply-v1b4.yml"
-          git diff --check
-
-      - name: Apply V1-B.4.3 Media3 initial visibility synchronization fix
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 -m py_compile "$V1B43_DIR/apply-v1b4.3.py"
-          cd "$V1B43_DIR"
-          sha256sum --check SHA256SUMS.txt
-          python3 "$V1B43_DIR/apply-v1b4.3.py" --repo "$GITHUB_WORKSPACE"
+          python3 "$V1B46_DIR/apply-v1b4.6.py" --repo "$GITHUB_WORKSPACE"
           cd "$GITHUB_WORKSPACE"
           git diff --check
 
-      - name: Apply V1-B.4.5 deterministic controller-test fixture fix
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 -m py_compile "$V1B45_DIR/apply-v1b4.5.py"
-          cd "$V1B45_DIR"
-          sha256sum --check SHA256SUMS.txt
-          python3 "$V1B45_DIR/apply-v1b4.5.py" --repo "$GITHUB_WORKSPACE"
-          cd "$GITHUB_WORKSPACE"
-          git diff --check
-
-      - name: Verify player and Android test invariants
+      - name: Verify playback regression repair and system-navigation invariants
         shell: bash
         run: |
           set -euo pipefail
           python3 - <<'PY'
           from pathlib import Path
 
-          player_path = Path(
-              "androidApp/src/main/kotlin/com/copyacgn/media/online/AnimeOnlinePlaybackActivity.kt"
-          )
-          test_path = Path(
-              "androidApp/src/androidTest/kotlin/com/copyacgn/AnimePlayerControllerVisibilityTest.kt"
-          )
-          gradle_path = Path("androidApp/build.gradle.kts")
-          for path in (player_path, test_path, gradle_path):
-              if not path.is_file():
-                  raise SystemExit(f"Required V1-B.4 file is missing: {path}")
+          app_path = Path("shared/src/commonMain/kotlin/com/copyacgn/App.kt")
+          helper_path = Path("shared/src/commonMain/kotlin/com/copyacgn/ui/screens/DetailActions.kt")
+          helper_test_path = Path("shared/src/commonTest/kotlin/com/copyacgn/ui/screens/DetailActionsTest.kt")
+          old_screen_path = Path("shared/src/commonMain/kotlin/com/copyacgn/ui/screens/AnimePlaybackScreen.kt")
+          player_path = Path("androidApp/src/main/kotlin/com/copyacgn/media/online/AnimeOnlinePlaybackActivity.kt")
+          test_path = Path("androidApp/src/androidTest/kotlin/com/copyacgn/AnimePlayerControllerVisibilityTest.kt")
 
+          for path in (app_path, helper_path, helper_test_path, player_path, test_path):
+              if not path.is_file():
+                  raise SystemExit(f"Required source file is missing: {path}")
+
+          app = app_path.read_text(encoding="utf-8")
+          helper = helper_path.read_text(encoding="utf-8")
+          helper_test = helper_test_path.read_text(encoding="utf-8")
           player = player_path.read_text(encoding="utf-8")
           test = test_path.read_text(encoding="utf-8")
-          gradle = gradle_path.read_text(encoding="utf-8")
-          on_create = player.split("override fun onCreate(", 1)[1].split("override fun onStart(", 1)[0] if "override fun onCreate(" in player else ""
-
           checks = {
-              "native Activity": "class AnimeOnlinePlaybackActivity : Activity()" in player,
-              "Media3 PlayerView": "PlayerView(this)" in player,
-              "HLS source": "HlsMediaSource.Factory(httpFactory)" in player,
-              "controller listener": "setControllerVisibilityListener(PlayerView.ControllerVisibilityListener" in player,
-              "production visibility mapping remains correct": "onControllerVisibilityChanged(visibility == View.VISIBLE)" in player,
-              "V1-B.4.3 initial state sync remains": "onControllerVisibilityChanged(currentPlayerView.isControllerFullyVisible)" in player,
-              "test-only no-source guard": "intent.getBooleanExtra(EXTRA_SKIP_SOURCE_FOR_TEST, false)" in player,
-              "test-only auto-show hook": "playerView?.setControllerAutoShow(enabled)" in player,
-              "test still drives real PlayerView show/hide": "playerView?.showController() else playerView?.hideController()" in player,
-              "test uses no loopback network source": "127.0.0.1:9" not in test,
-              "test opts out of media startup": "EXTRA_SKIP_SOURCE_FOR_TEST" in test,
-              "test disables controllerAutoShow": "setControllerAutoShowForTest(false)" in test,
-              "test manually shows and hides Media3 controls": "setControllerVisibleForTest(false)" in test and "setControllerVisibleForTest(true)" in test,
-              "test waits for UI queue after controller changes": test.count("instrumentation.waitForIdleSync()") >= 3,
-              "playback-start callback": "onPlaybackStarted(attempt.id)" in player,
-              "playback-failure callback": "onPlaybackFailed(attempt.id, message)" in player,
-              "DecorView insets": "decorView.windowInsetsController" in player,
-              "no stale Window insets call": "window.insetsController" not in player,
-              "JUnit Test import": "import org.junit.Test" in test,
-              "no Kotlin Test imports": "import kotlin.test" not in test,
-              "Kotlin-order assertTrue wrapper": (
-                  "private fun assertTrue(actual: Boolean, message: String? = null)" in test
-                  and "org.junit.Assert.assertTrue(message, actual)" in test
-              ),
-              "Kotlin-order assertFalse wrapper": (
-                  "private fun assertFalse(actual: Boolean, message: String? = null)" in test
-                  and "org.junit.Assert.assertFalse(message, actual)" in test
-              ),
-              "no direct JUnit assertion imports": (
-                  "import org.junit.Assert.assertTrue" not in test
-                  and "import org.junit.Assert.assertFalse" not in test
-              ),
-              "explicit JUnit dependency": 'androidTestImplementation("junit:junit:4.13.2")' in gradle,
-              "AndroidJUnitRunner": 'testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"' in gradle,
+              "old playback route removed": "AnimePlaybackRoute" not in app,
+              "old playback screen removed": "AnimePlaybackScreen" not in app and not old_screen_path.exists(),
+              "episode tap resolves while the detail route is active": "createEpisodePlaybackCoordinator(" in app and "playbackCoordinator.resolveNextPlayable()" in app,
+              "coordinator is created from the selected detail snapshot": "AnimePlaybackPlanner.candidates(structure, contentId, target)" in helper,
+              "empty episode plans are rejected before network resolution": "candidates.takeIf { it.isNotEmpty() }" in helper,
+              "regression test checks selected line and provider path": "episodePlaybackCoordinatorUsesTheSelectedDetailSnapshot()" in helper_test and '"/v/71106-2-4"' in helper_test,
+              "successful resolution launches the native player callback": "onPlayOnlineVideo.invoke(" in app,
+              "detail screen remains the episode-selection host": "DetailScreen(" in app and "onOpenEpisode = { selectedContentId, episode, line ->" in app,
+              "resolution failure is reported without a full-screen route": "snackbarHostState.showSnackbar(" in app,
+              "detail disposal cancels unresolved playback": "playbackResolutionJob?.cancel()" in app and "activePlaybackCoordinator?.close()" in app,
+              "Android 11+ hides navigation bar while controls are visible": "controller.hide(navigationBars)" in player and "controller.show(statusBars)" in player,
+              "legacy Android also keeps navigation bar hidden": "View.SYSTEM_UI_FLAG_HIDE_NAVIGATION" in player and "View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY" in player,
+              "instrumented navigation-bar assertion exists": "isNavigationBarVisibleForTest()" in test and "Android navigation bar must stay hidden" in test,
           }
-          for name, ok in checks.items():
-              print(f"{'PASS' if ok else 'FAIL'}: {name}")
-          failed = [name for name, ok in checks.items() if not ok]
-          if failed:
-              raise SystemExit("V1-B.4.5 invariant checks failed: " + ", ".join(failed))
+          for label, ok in checks.items():
+              print(f"{'PASS' if ok else 'FAIL'}: {label}")
+          failures = [label for label, ok in checks.items() if not ok]
+          if failures:
+              raise SystemExit("V1-B.4.6 invariant checks failed: " + ", ".join(failures))
           PY
 
       - name: Set up JDK 21
@@ -305,7 +205,7 @@ jobs:
           status=${PIPESTATUS[0]}
           set -e
           if [ "$status" -ne 0 ]; then
-            echo "::error title=V1-B.4.5 verification failed::No source changes will be committed."
+            echo "::error title=V1-B.4.6 verification failed::No source changes will be committed."
             exit "$status"
           fi
 
@@ -337,44 +237,24 @@ jobs:
       - name: Commit and push only after all checks pass
         shell: bash
         env:
-          BASE_ARCHIVE_PATH: ${{ inputs.base_archive_path }}
-          HOTFIX_ARCHIVE_PATH: ${{ inputs.hotfix_archive_path }}
-          HOTFIX43_ARCHIVE_PATH: ${{ inputs.hotfix43_archive_path }}
-          HOTFIX45_ARCHIVE_PATH: ${{ inputs.hotfix45_archive_path }}
+          UPDATE_ARCHIVE_PATH: ${{ inputs.update_archive_path }}
         run: |
           set -euo pipefail
           test "$GITHUB_REF_NAME" = "main"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          # Remove uploaded ZIPs and the obsolete per-hotfix workflow so that
-          # this work remains managed by one YAML: apply-v1b4.yml.
-          git rm -f --ignore-unmatch -- \
-            "$BASE_ARCHIVE_PATH" \
-            "$HOTFIX_ARCHIVE_PATH" \
-            "$HOTFIX43_ARCHIVE_PATH" \
-            "$HOTFIX45_ARCHIVE_PATH" \
-            copyacgn-v1b4.4-hotfix.zip \
-            .github/workflows/apply-v1b4.1-hotfix.yml \
-            .github/workflows/apply-v1b4.2-hotfix.yml \
-            copyacgn-v1b4.1-hotfix.zip \
-            copyacgn-v1b4.2-hotfix.zip \
-            copyacgn-v1b4.3-hotfix.zip
-
+          git rm -f --ignore-unmatch -- "$UPDATE_ARCHIVE_PATH"
           git add -A -- \
-            .github/workflows/apply-v1b4.yml \
-            docs/V1_B4_PLAYBACK_UPGRADE.md \
-            androidApp/build.gradle.kts \
             androidApp/src \
-            shared/src
-
+            shared/src \
+            docs/V1_B4_PLAYBACK_UPGRADE.md
           git diff --cached --check
           if git diff --cached --quiet; then
-            echo "No V1-B.4.5 changes were staged"
+            echo "No V1-B.4.6 changes were staged."
             exit 1
           fi
           git diff --cached --stat
-          git commit -m "test(player): isolate Media3 controller visibility fixture"
+          git commit -m "fix(anime): resolve from detail snapshot and fix landscape controls"
 
           for attempt in 1 2 3; do
             git fetch origin "+refs/heads/main:refs/remotes/origin/main"
@@ -393,7 +273,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: CopyACGN-Android-debug-V1-B4.5
+          name: CopyACGN-Android-debug-V1-B4.6
           path: androidApp/build/outputs/apk/debug/*.apk
           if-no-files-found: warn
           retention-days: 14
@@ -402,7 +282,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: CopyACGN-V1-B4.5-verification-diagnostics
+          name: CopyACGN-V1-B4.6-verification-diagnostics
           path: |
             ci-artifacts/**
             androidApp/build/reports/**
