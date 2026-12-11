@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
-name: Apply CopyACGN D-full download engine (R4 Wasm Yarn lock fix)
+name: Apply CopyACGN D-full download engine (R5 JS-only Playwright fix)
 
 on:
   workflow_dispatch:
     inputs:
       update_archive_path:
-        description: Repository-root ZIP containing the D-full R4 patch
+        description: Repository-root ZIP containing the D-full R5 patch
         required: true
-        default: copyacgn-d-full-r4.zip
+        default: copyacgn-d-full-r5.zip
         type: string
 
 permissions:
@@ -51,7 +51,7 @@ jobs:
           if repo not in archive.parents or not archive.is_file() or archive.suffix.lower() != ".zip":
               raise SystemExit(f"ZIP not found inside repository: {raw}")
 
-          dest = Path(os.environ["RUNNER_TEMP"]) / "copyacgn-d-full-r4"
+          dest = Path(os.environ["RUNNER_TEMP"]) / "copyacgn-d-full-r5"
           shutil.rmtree(dest, ignore_errors=True)
           dest.mkdir(parents=True)
           seen = set()
@@ -68,7 +68,7 @@ jobs:
                   if (member.is_absolute() or ".." in member.parts or "\\" in name
                           or stat.S_ISLNK(mode) or info.flag_bits & 1):
                       raise SystemExit(f"Unsafe ZIP member: {name}")
-                  if not name.startswith("copyacgn-d-full-r4/"):
+                  if not name.startswith("copyacgn-d-full-r5/"):
                       raise SystemExit(f"Unexpected ZIP root: {name}")
                   if name in seen:
                       raise SystemExit(f"Duplicate ZIP member: {name}")
@@ -140,7 +140,7 @@ jobs:
             "FileProvider paths": ("androidApp/src/main/res/xml/copyacgn_download_paths.xml", "copyacgn_external_downloads"),
             "SAF export": ("androidApp/src/main/kotlin/com/copyacgn/download/DownloadCenterActivity.kt", "ActivityResultContracts.CreateDocument"),
             "download factory unit tests": ("androidApp/src/test/kotlin/com/copyacgn/download/ReaderDownloadRequestFactoryTest.kt", "mangaChapterPreservesPageOrderAndBuildsCbzResources"),
-            "Kotlin 2.5.0 Playwright npm CLI dependency": ("shared/build.gradle.kts", 'npmDev("playwright", "1.61.0")'),
+            "Kotlin 2.5.0 Playwright npm CLI dependency": ("shared/build.gradle.kts", 'jsTest.dependencies {'),
             "Kotlin 2.5.0 Playwright Core npm dependency": ("shared/build.gradle.kts", 'npmDev("playwright-core", "1.61.0")'),
             "tracked Wasm Yarn lockfile": ("kotlin-js-store/wasm/yarn.lock", "# yarn lockfile v1"),
           }
@@ -164,7 +164,7 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Refresh Kotlin Wasm Yarn lockfile
+      - name: Refresh Kotlin Wasm Yarn lockfile (without JS-only Playwright)
         shell: bash
         run: |
           set -euo pipefail
@@ -184,9 +184,9 @@ jobs:
               raise SystemExit(f"Expected tracked Wasm lockfile missing: {lock}")
           content = lock.read_text(encoding="utf-8")
           for package in ("playwright@1.61.0", "playwright-core@1.61.0"):
-              if package not in content:
-                  raise SystemExit(f"Wasm lockfile does not contain expected package: {package}")
-              print(f"PASS: Wasm Yarn lock contains {package}")
+              if package in content:
+                  raise SystemExit(f"Node-only Playwright package leaked into Wasm lockfile: {package}")
+          print("PASS: Node-only Playwright packages are absent from the Wasm lockfile")
           PY
 
       - name: Preflight Kotlin JS Playwright npm modules
