@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
-name: Apply CopyACGN D-full download engine (R5 JS-only Playwright fix)
+name: Apply CopyACGN D-full download engine (R6 Android settings dependency fix)
 
 on:
   workflow_dispatch:
     inputs:
       update_archive_path:
-        description: Repository-root ZIP containing the D-full R5 patch
+        description: Repository-root ZIP containing the D-full R6 patch
         required: true
-        default: copyacgn-d-full-r5.zip
+        default: copyacgn-d-full-r6.zip
         type: string
 
 permissions:
@@ -51,7 +51,7 @@ jobs:
           if repo not in archive.parents or not archive.is_file() or archive.suffix.lower() != ".zip":
               raise SystemExit(f"ZIP not found inside repository: {raw}")
 
-          dest = Path(os.environ["RUNNER_TEMP"]) / "copyacgn-d-full-r5"
+          dest = Path(os.environ["RUNNER_TEMP"]) / "copyacgn-d-full-r6"
           shutil.rmtree(dest, ignore_errors=True)
           dest.mkdir(parents=True)
           seen = set()
@@ -68,7 +68,7 @@ jobs:
                   if (member.is_absolute() or ".." in member.parts or "\\" in name
                           or stat.S_ISLNK(mode) or info.flag_bits & 1):
                       raise SystemExit(f"Unsafe ZIP member: {name}")
-                  if not name.startswith("copyacgn-d-full-r5/"):
+                  if not name.startswith("copyacgn-d-full-r6/"):
                       raise SystemExit(f"Unexpected ZIP root: {name}")
                   if name in seen:
                       raise SystemExit(f"Duplicate ZIP member: {name}")
@@ -122,6 +122,7 @@ jobs:
             "yellow pinned star": ("shared/src/commonMain/kotlin/com/copyacgn/ui/screens/LibraryScreen.kt", "Color(0xFFFFC107)"),
             "ordered manga-page loading state": ("shared/src/commonMain/kotlin/com/copyacgn/ui/screens/ReaderScreen.kt", "imageLoading by remember(page.id)"),
             "Android WorkManager dependency": ("androidApp/build.gradle.kts", "libs.androidx.work.runtime"),
+            "Android Settings runtime dependency": ("androidApp/build.gradle.kts", "libs.multiplatform.settings.no.arg"),
             "WorkManager version catalog": ("gradle/libs.versions.toml", 'work = "2.12.0"'),
             "download worker": ("androidApp/src/main/kotlin/com/copyacgn/download/CopyDownloadWorker.kt", "class CopyDownloadWorker"),
             "bounded HTTP retry handling": ("androidApp/src/main/kotlin/com/copyacgn/download/CopyDownloadWorker.kt", "isRetryableHttpStatus"),
