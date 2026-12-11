@@ -281,7 +281,7 @@ jobs:
             androidApp/src/main/assets/licenses/THIRD_PARTY_NOTICES.md \
             docs/LICENSING_POLICY.md \
             docs/D_DOWNLOAD_SELECTION_AND_HLS.md \
-            .github/workflows/apply-download-ui-hls-r9.yml \
+            .github/workflows/CopyACGN-Download-UI-HLS-R9.yml \
             kotlin-js-store/yarn.lock \
             kotlin-js-store/wasm/yarn.lock
           git rm -f --ignore-unmatch -- "$UPDATE_ARCHIVE_PATH"
