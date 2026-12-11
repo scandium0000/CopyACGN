@@ -124,6 +124,7 @@ import kotlin.time.ExperimentalTime
 @Composable
 fun App(
     onOpenLocalVideos: (() -> Unit)? = null,
+    onOpenDownloads: (() -> Unit)? = null,
     onPlayOnlineVideo: ((AnimePlaybackCoordinator, AnimePlaybackAttempt, String) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
@@ -227,6 +228,7 @@ fun App(
                         categoryController = categoryController,
                         searchController = searchController,
                         onOpenLocalVideos = onOpenLocalVideos,
+                        onOpenDownloads = onOpenDownloads,
                     )
                 }
                 composable<CategoryRoute> {
@@ -241,6 +243,7 @@ fun App(
                         categoryController = categoryController,
                         searchController = searchController,
                         onOpenLocalVideos = onOpenLocalVideos,
+                        onOpenDownloads = onOpenDownloads,
                     )
                 }
                 composable<RankRoute> {
@@ -255,6 +258,7 @@ fun App(
                         categoryController = categoryController,
                         searchController = searchController,
                         onOpenLocalVideos = onOpenLocalVideos,
+                        onOpenDownloads = onOpenDownloads,
                     )
                 }
                 composable<LibraryRoute> {
@@ -269,6 +273,7 @@ fun App(
                         categoryController = categoryController,
                         searchController = searchController,
                         onOpenLocalVideos = onOpenLocalVideos,
+                        onOpenDownloads = onOpenDownloads,
                     )
                 }
                 composable<ProfileRoute> {
@@ -283,6 +288,7 @@ fun App(
                         categoryController = categoryController,
                         searchController = searchController,
                         onOpenLocalVideos = onOpenLocalVideos,
+                        onOpenDownloads = onOpenDownloads,
                     )
                 }
                 composable<SearchRoute> {
@@ -543,6 +549,7 @@ private fun MainTabDestination(
     categoryController: CategoryController,
     searchController: SearchController,
     onOpenLocalVideos: (() -> Unit)?,
+    onOpenDownloads: (() -> Unit)?,
 ) {
     LaunchedEffect(selectedTab) {
         controller.selectTab(selectedTab)
@@ -579,6 +586,7 @@ private fun MainTabDestination(
         onOpenAppearance = { navController.navigate(AppearanceSettingsRoute) },
         onOpenAbout = { navController.navigate(AboutRoute) },
         onOpenLocalVideos = onOpenLocalVideos,
+                        onOpenDownloads = onOpenDownloads,
         categoryState = categoryState,
         categoryController = categoryController,
     )
@@ -601,6 +609,7 @@ private fun MainScaffold(
     onOpenAppearance: () -> Unit,
     onOpenAbout: () -> Unit,
     onOpenLocalVideos: (() -> Unit)?,
+    onOpenDownloads: (() -> Unit)?,
     categoryState: CategoryUiState,
     categoryController: CategoryController,
 ) {
@@ -702,6 +711,7 @@ private fun MainScaffold(
                     onOpenAppearance = onOpenAppearance,
                     onOpenAbout = onOpenAbout,
                     onOpenLocalVideos = onOpenLocalVideos,
+                        onOpenDownloads = onOpenDownloads,
                     onOpenWork = { onOpenDetail(it.id) },
                 )
             }

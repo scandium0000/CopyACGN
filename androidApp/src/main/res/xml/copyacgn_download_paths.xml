@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <external-files-path
+        name="copyacgn_external_downloads"
+        path="Download/CopyACGN/" />
+    <files-path
+        name="copyacgn_internal_downloads"
+        path="downloads/CopyACGN/" />
+</paths>

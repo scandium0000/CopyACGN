@@ -69,6 +69,12 @@ kotlin {
             implementation(libs.multiplatform.settings.test)
         }
 
+        jsTest.dependencies {
+            // Playwright is a Node-backed JS test runner; do not leak it into wasmJsTest.
+            npmDev("playwright", "1.61.0")
+            npmDev("playwright-core", "1.61.0")
+        }
+
         androidMain.dependencies {
             implementation(libs.compose.uiToolingPreview)
             implementation(libs.androidx.activity.compose)

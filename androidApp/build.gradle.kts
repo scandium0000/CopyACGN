@@ -7,6 +7,7 @@ plugins {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     // Explicit JUnit 4 API for Android instrumentation tests.
     androidTestImplementation("junit:junit:4.13.2")
     implementation(projects.shared)
@@ -21,6 +22,8 @@ dependencies {
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.exoplayer.hls)
     implementation(libs.media3.ui)
+    implementation(libs.androidx.work.runtime)
+    implementation(libs.multiplatform.settings.no.arg)
 
     // Android instrumentation test runner and JUnit 4 integration.
     androidTestImplementation("androidx.test:runner:1.7.0")

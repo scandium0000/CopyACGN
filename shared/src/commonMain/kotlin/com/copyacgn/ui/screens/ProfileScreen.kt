@@ -40,6 +40,7 @@ fun ProfileScreen(
     onOpenAppearance: () -> Unit,
     onOpenAbout: () -> Unit,
     onOpenLocalVideos: (() -> Unit)? = null,
+    onOpenDownloads: (() -> Unit)? = null,
     onOpenWork: (com.copyacgn.domain.model.WorkSummary) -> Unit = {},
 ) {
     LazyColumn(
@@ -129,6 +130,19 @@ fun ProfileScreen(
                     icon = { Text("⌁", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary) },
                     onClick = onOpenNetworkToolbox,
                 )
+            }
+        }
+
+        if (onOpenDownloads != null) {
+            item {
+                ProfileGroup(title = "下载与离线") {
+                    ProfileActionRow(
+                        title = "下载管理",
+                        subtitle = "查看后台任务、进度与本地文件；导出或删除离线内容",
+                        icon = { Text("↓", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary) },
+                        onClick = onOpenDownloads,
+                    )
+                }
             }
         }
 
