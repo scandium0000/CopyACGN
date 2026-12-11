@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
-name: Apply CopyACGN D-full download engine
+name: Apply CopyACGN D-full download engine (R3 Playwright fix)
 
 on:
   workflow_dispatch:
     inputs:
       update_archive_path:
-        description: Repository-root ZIP containing the D-full R2 patch
+        description: Repository-root ZIP containing the D-full R3 patch
         required: true
-        default: copyacgn-d-full-r2.zip
+        default: copyacgn-d-full-r3.zip
         type: string
 
 permissions:
@@ -51,7 +51,7 @@ jobs:
           if repo not in archive.parents or not archive.is_file() or archive.suffix.lower() != ".zip":
               raise SystemExit(f"ZIP not found inside repository: {raw}")
 
-          dest = Path(os.environ["RUNNER_TEMP"]) / "copyacgn-d-full-r2"
+          dest = Path(os.environ["RUNNER_TEMP"]) / "copyacgn-d-full-r3"
           shutil.rmtree(dest, ignore_errors=True)
           dest.mkdir(parents=True)
           seen = set()
@@ -68,7 +68,7 @@ jobs:
                   if (member.is_absolute() or ".." in member.parts or "\\" in name
                           or stat.S_ISLNK(mode) or info.flag_bits & 1):
                       raise SystemExit(f"Unsafe ZIP member: {name}")
-                  if not name.startswith("copyacgn-d-full-r2/"):
+                  if not name.startswith("copyacgn-d-full-r3/"):
                       raise SystemExit(f"Unexpected ZIP root: {name}")
                   if name in seen:
                       raise SystemExit(f"Duplicate ZIP member: {name}")
@@ -140,6 +140,8 @@ jobs:
             "FileProvider paths": ("androidApp/src/main/res/xml/copyacgn_download_paths.xml", "copyacgn_external_downloads"),
             "SAF export": ("androidApp/src/main/kotlin/com/copyacgn/download/DownloadCenterActivity.kt", "ActivityResultContracts.CreateDocument"),
             "download factory unit tests": ("androidApp/src/test/kotlin/com/copyacgn/download/ReaderDownloadRequestFactoryTest.kt", "mangaChapterPreservesPageOrderAndBuildsCbzResources"),
+            "Kotlin 2.5.0 Playwright npm CLI dependency": ("shared/build.gradle.kts", 'npmDev("playwright", "1.61.0")'),
+            "Kotlin 2.5.0 Playwright Core npm dependency": ("shared/build.gradle.kts", 'npmDev("playwright-core", "1.61.0")'),
           }
           failed = []
           for label, (path, needle) in checks.items():
@@ -160,6 +162,46 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
+
+      - name: Preflight Kotlin JS Playwright npm modules
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p ci-artifacts
+          set +e
+          ./gradlew --no-daemon :shared:jsTestPackageJson :kotlinNpmInstall 2>&1 | tee ci-artifacts/playwright-preflight.log
+          status=${PIPESTATUS[0]}
+          set -e
+          if [ "$status" -ne 0 ]; then
+            echo "::error title=Playwright npm preflight failed::The JS test package dependencies could not be installed."
+            exit "$status"
+          fi
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          base = Path("build/js/packages/CopyACGN-shared-test").resolve()
+          package_json = base / "package.json"
+          if not package_json.is_file():
+              raise SystemExit(f"Generated JS test package.json missing: {package_json}")
+          manifest = json.loads(package_json.read_text(encoding="utf-8"))
+          declared = {}
+          declared.update(manifest.get("dependencies", {}))
+          declared.update(manifest.get("devDependencies", {}))
+          for name in ("playwright", "playwright-core"):
+              version = declared.get(name)
+              if version != "1.61.0":
+                  raise SystemExit(f"{name} declaration mismatch: expected 1.61.0, got {version!r}")
+              resolved = None
+              for parent in (base, *base.parents):
+                  candidate = parent / "node_modules" / name / "cli.js"
+                  if candidate.is_file():
+                      resolved = candidate
+                      break
+              if resolved is None:
+                  raise SystemExit(f"{name}/cli.js not found from Kotlin JS test package: {base}")
+              print(f"PASS: {name}/cli.js -> {resolved}")
+          PY
 
       - name: Run shared tests, Android unit tests, and app builds
         shell: bash
@@ -194,6 +236,8 @@ jobs:
           git add androidApp/src/main/AndroidManifest.xml androidApp/build.gradle.kts
           git add androidApp/src/main/kotlin/com/copyacgn/MainActivity.kt
           git add gradle/libs.versions.toml
+          git add shared/build.gradle.kts
+          git add kotlin-js-store/yarn.lock
           git add shared/src/commonMain/kotlin/com/copyacgn/App.kt
           git add shared/src/commonMain/kotlin/com/copyacgn/ui/screens/ProfileScreen.kt
           git add .github/workflows/apply-v1b2-public-playback.yml
@@ -222,7 +266,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: CopyACGN-D-full-verification
+          name: CopyACGN-D-full-r3-verification
           path: |
             ci-artifacts/**
             shared/build/reports/**
