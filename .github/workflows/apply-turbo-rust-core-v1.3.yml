@@ -1,0 +1,252 @@
+name: Apply CopyACGN Turbo Rust Core V1.3
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_branch:
+        description: Branch that contains the uploaded ZIP archive
+        required: true
+        default: feature/turbo-rust-upload
+        type: string
+      archive_path:
+        description: ZIP path inside the upload branch
+        required: true
+        default: copyacgn-turbo-rust-core-v1.3.zip
+        type: string
+      base_branch:
+        description: Existing branch to use as the clean base
+        required: true
+        default: main
+        type: string
+      target_branch:
+        description: New isolated branch that will receive the verified Rust core
+        required: true
+        default: feature/turbo-rust-core-v1-3
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apply-turbo-rust-core-v1-3-${{ inputs.target_branch }}
+  cancel-in-progress: false
+
+jobs:
+  apply-and-verify:
+    name: Apply and verify standalone Rust network core
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout selected base branch
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.base_branch }}
+          fetch-depth: 0
+
+      - name: Checkout branch containing the uploaded archive
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_branch }}
+          path: incoming
+          fetch-depth: 1
+
+      - name: Validate archive and extract the package
+        id: extract
+        shell: bash
+        env:
+          ARCHIVE_PATH: ${{ inputs.archive_path }}
+        run: |
+          set -euo pipefail
+          case "$ARCHIVE_PATH" in
+            ""|/*|../*|*/../*|*/..|*\\*)
+              echo "Invalid archive_path. Use a relative path inside the upload branch."
+              exit 1
+              ;;
+          esac
+
+          ARCHIVE="incoming/$ARCHIVE_PATH"
+          if [ ! -f "$ARCHIVE" ] || [ -L "$ARCHIVE" ]; then
+            echo "ZIP archive not found or is a symbolic link: $ARCHIVE"
+            exit 1
+          fi
+          ARCHIVE_REAL="$(realpath -e -- "$ARCHIVE")"
+          INCOMING_REAL="$(realpath -e -- incoming)"
+          case "$ARCHIVE_REAL" in
+            "$INCOMING_REAL"/*) ;;
+            *) echo "Archive path resolves outside the uploaded branch checkout."; exit 1 ;;
+          esac
+
+          python3 - "$ARCHIVE_REAL" <<'PY'
+          import pathlib
+          import stat
+          import sys
+          import zipfile
+
+          archive = pathlib.Path(sys.argv[1])
+          allowed_files = {
+              "native/turbo-rust/.gitignore",
+              "native/turbo-rust/Cargo.lock",
+              "native/turbo-rust/Cargo.toml",
+              "native/turbo-rust/benches/turbo_bench.rs",
+              "native/turbo-rust/LICENSE",
+              "native/turbo-rust/README.md",
+              "native/turbo-rust/src/adaptive.rs",
+              "native/turbo-rust/src/admission.rs",
+              "native/turbo-rust/src/bridge.rs",
+              "native/turbo-rust/src/cache.rs",
+              "native/turbo-rust/src/engine.rs",
+              "native/turbo-rust/src/error.rs",
+              "native/turbo-rust/src/key.rs",
+              "native/turbo-rust/src/lib.rs",
+              "native/turbo-rust/src/limiter.rs",
+              "native/turbo-rust/src/network.rs",
+              "native/turbo-rust/src/range.rs",
+              "native/turbo-rust/src/stats.rs",
+              "docs/TURBO_RUST_CORE_V1.md",
+              "docs/TURBO_RUST_NETWORK_ACCELERATION_V1_2.md",
+              "docs/TURBO_RUST_FFI_CONTRACT_V1.md",
+              "docs/TURBO_RUST_BENCHMARKS_V1_3.md",
+              ".github/workflows/apply-turbo-rust-core.yml",
+          }
+          allowed_dirs = {
+              "native",
+              "native/turbo-rust",
+              "native/turbo-rust/src",
+              "native/turbo-rust/benches",
+              "docs",
+              ".github",
+              ".github/workflows",
+          }
+
+          with zipfile.ZipFile(archive) as bundle:
+              entries = bundle.infolist()
+              if len(entries) > 100:
+                  raise SystemExit("Archive contains too many entries.")
+              seen = set()
+              total_size = 0
+              for item in entries:
+                  raw = item.filename
+                  is_dir = item.is_dir() or raw.endswith("/")
+                  name = raw[:-1] if is_dir and raw.endswith("/") else raw
+                  if not name or len(name) > 240:
+                      raise SystemExit(f"Invalid ZIP path: {raw!r}")
+                  if name.startswith("/") or "\\" in name or any(ord(ch) < 32 or ord(ch) == 127 for ch in name):
+                      raise SystemExit(f"Unsafe ZIP path: {raw!r}")
+                  parts = name.split("/")
+                  if any(part in ("", ".", "..") for part in parts) or ":" in parts[0]:
+                      raise SystemExit(f"Unsafe ZIP path: {raw!r}")
+                  if name in seen:
+                      raise SystemExit(f"Duplicate ZIP path: {raw!r}")
+                  seen.add(name)
+                  mode = (item.external_attr >> 16) & 0o170000
+                  if mode == stat.S_IFLNK:
+                      raise SystemExit(f"ZIP symlink is not allowed: {raw!r}")
+                  if is_dir:
+                      if mode not in (0, stat.S_IFDIR) or name not in allowed_dirs:
+                          raise SystemExit(f"Unexpected directory entry: {name}")
+                  else:
+                      if mode not in (0, stat.S_IFREG) or name not in allowed_files:
+                          raise SystemExit(f"Unexpected file entry: {name}")
+                      if item.flag_bits & 0x1:
+                          raise SystemExit(f"Encrypted ZIP entry is not allowed: {name}")
+                      total_size += item.file_size
+                      if item.file_size > 512 * 1024 or total_size > 2 * 1024 * 1024:
+                          raise SystemExit("Archive exceeds the source package size limit.")
+              unexpected = sorted(seen - allowed_files - allowed_dirs)
+              if unexpected:
+                  raise SystemExit(f"Archive contains unexpected paths: {unexpected}")
+              missing = sorted(allowed_files - seen)
+              if missing:
+                  raise SystemExit(f"Archive is missing required files: {missing}")
+          PY
+
+          unzip -t "$ARCHIVE"
+          mkdir -p "$RUNNER_TEMP/turbo-rust-package"
+          unzip -q "$ARCHIVE" -d "$RUNNER_TEMP/turbo-rust-package"
+          test -f "$RUNNER_TEMP/turbo-rust-package/native/turbo-rust/src/network.rs"
+          test -f "$RUNNER_TEMP/turbo-rust-package/native/turbo-rust/src/admission.rs"
+          test -f "$RUNNER_TEMP/turbo-rust-package/native/turbo-rust/src/bridge.rs"
+          test -f "$RUNNER_TEMP/turbo-rust-package/native/turbo-rust/benches/turbo_bench.rs"
+          test -f "$RUNNER_TEMP/turbo-rust-package/native/turbo-rust/src/range.rs"
+          test -f "$RUNNER_TEMP/turbo-rust-package/docs/TURBO_RUST_NETWORK_ACCELERATION_V1_2.md"
+          test -f "$RUNNER_TEMP/turbo-rust-package/docs/TURBO_RUST_FFI_CONTRACT_V1.md"
+          test -f "$RUNNER_TEMP/turbo-rust-package/docs/TURBO_RUST_BENCHMARKS_V1_3.md"
+          echo "package_dir=$RUNNER_TEMP/turbo-rust-package" >> "$GITHUB_OUTPUT"
+
+      - name: Install stable Rust, rustfmt and Clippy
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Format and verify Rust core
+        shell: bash
+        env:
+          PACKAGE_DIR: ${{ steps.extract.outputs.package_dir }}
+        run: |
+          set -euo pipefail
+          MANIFEST="$PACKAGE_DIR/native/turbo-rust/Cargo.toml"
+          cargo fmt --manifest-path "$MANIFEST" --all
+          cargo fmt --manifest-path "$MANIFEST" --all -- --check
+          cargo check --locked --manifest-path "$MANIFEST"
+          cargo test --locked --manifest-path "$MANIFEST" --all-targets
+          cargo clippy --locked --manifest-path "$MANIFEST" --all-targets -- -D warnings
+          cargo bench --locked --manifest-path "$MANIFEST" --bench turbo_bench --no-run
+
+      - name: Run diagnostic microbenchmarks
+        shell: bash
+        env:
+          PACKAGE_DIR: ${{ steps.extract.outputs.package_dir }}
+        run: |
+          set -euo pipefail
+          MANIFEST="$PACKAGE_DIR/native/turbo-rust/Cargo.toml"
+          cargo bench --locked --manifest-path "$MANIFEST" --bench turbo_bench 2>&1 | tee "$RUNNER_TEMP/turbo-bench-results.txt"
+
+      - name: Upload benchmark diagnostics
+        uses: actions/upload-artifact@v6
+        with:
+          name: CopyACGN-Turbo-Rust-V1.3-Benchmarks
+          path: ${{ runner.temp }}/turbo-bench-results.txt
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Create isolated branch and apply verified files
+        shell: bash
+        env:
+          TARGET_BRANCH: ${{ inputs.target_branch }}
+          PACKAGE_DIR: ${{ steps.extract.outputs.package_dir }}
+        run: |
+          set -euo pipefail
+          if ! git check-ref-format --branch "$TARGET_BRANCH" >/dev/null 2>&1; then
+            echo "Invalid target branch name."
+            exit 1
+          fi
+          if git ls-remote --exit-code --heads origin "$TARGET_BRANCH" >/dev/null 2>&1; then
+            echo "Target branch already exists: $TARGET_BRANCH"
+            echo "Choose a new target_branch instead of overwriting an existing branch."
+            exit 1
+          fi
+
+          git switch -c "$TARGET_BRANCH"
+          mkdir -p native docs .github/workflows
+          rm -rf native/turbo-rust
+          cp -a "$PACKAGE_DIR/native/turbo-rust" native/turbo-rust
+          cp "$PACKAGE_DIR/docs/TURBO_RUST_CORE_V1.md" docs/TURBO_RUST_CORE_V1.md
+          cp "$PACKAGE_DIR/docs/TURBO_RUST_NETWORK_ACCELERATION_V1_2.md" docs/TURBO_RUST_NETWORK_ACCELERATION_V1_2.md
+          cp "$PACKAGE_DIR/docs/TURBO_RUST_FFI_CONTRACT_V1.md" docs/TURBO_RUST_FFI_CONTRACT_V1.md
+          cp "$PACKAGE_DIR/docs/TURBO_RUST_BENCHMARKS_V1_3.md" docs/TURBO_RUST_BENCHMARKS_V1_3.md
+          cp "$PACKAGE_DIR/.github/workflows/apply-turbo-rust-core.yml" .github/workflows/apply-turbo-rust-core.yml
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add native/turbo-rust docs/TURBO_RUST_CORE_V1.md docs/TURBO_RUST_NETWORK_ACCELERATION_V1_2.md docs/TURBO_RUST_FFI_CONTRACT_V1.md docs/TURBO_RUST_BENCHMARKS_V1_3.md .github/workflows/apply-turbo-rust-core.yml
+          git commit --allow-empty -m "Add cache admission, Kotlin bridge contract and Rust benchmarks to Turbo core"
+          git push origin "$TARGET_BRANCH"
+
+      - name: Report applied branch
+        shell: bash
+        env:
+          TARGET_BRANCH: ${{ inputs.target_branch }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          echo "Verified Rust core branch: https://github.com/$REPOSITORY/tree/$TARGET_BRANCH"
