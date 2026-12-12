@@ -1,5 +1,6 @@
 package com.copyacgn.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -22,7 +23,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -40,6 +44,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -48,9 +53,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.copyacgn.domain.model.Chapter
+import com.copyacgn.domain.model.ChapterId
 import com.copyacgn.domain.model.ContentId
 import com.copyacgn.domain.model.ContentStructure
 import com.copyacgn.domain.model.ContentType
+import com.copyacgn.domain.model.DetailDownloadSelection
+import com.copyacgn.domain.model.DownloadContentType
+import com.copyacgn.domain.model.DownloadSelectionItem
 import com.copyacgn.domain.model.Episode
 import com.copyacgn.domain.model.EpisodeLine
 import com.copyacgn.domain.model.ProgressPayload
@@ -73,18 +82,76 @@ fun DetailScreen(
     onRetry: () -> Unit,
     onOpenReading: (ContentType, String) -> Unit,
     onOpenEpisode: (ContentId, Episode, EpisodeLine) -> Unit,
+    onRequestDownload: (DetailDownloadSelection) -> Unit = {},
 ) {
     val detail = state.detail
+    val selectableItems = detail?.let(::detailDownloadItems).orEmpty()
+    var selectionMode by rememberSaveable(detail?.summary?.id?.value) { mutableStateOf(false) }
+    var selectedKeys by remember(detail?.summary?.id?.value) { mutableStateOf(emptySet<String>()) }
+    var pendingDownloadSelection by remember(detail?.summary?.id?.value) { mutableStateOf<DetailDownloadSelection?>(null) }
+    val allSelected = selectableItems.isNotEmpty() && selectedKeys.containsAll(selectableItems.map { it.key })
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(displaySourceText(detail?.summary?.title ?: "作品详情"), maxLines = 1) },
+                title = {
+                    Text(
+                        if (selectionMode) {
+                            "已选 ${selectedKeys.size} ${detail?.summary?.type?.downloadCounterUnit().orEmpty()}"
+                        } else {
+                            displaySourceText(detail?.summary?.title ?: "作品详情")
+                        },
+                        maxLines = 1,
+                    )
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
                     }
                 },
+                actions = {
+                    if (detail != null && selectionMode) {
+                        TextButton(onClick = {
+                            selectedKeys = if (allSelected) emptySet() else selectableItems.map { it.key }.toSet()
+                        }) {
+                            Text(if (allSelected) "取消全选" else "全选")
+                        }
+                        IconButton(onClick = { selectionMode = false; selectedKeys = emptySet() }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "退出下载选择")
+                        }
+                    } else if (detail != null) {
+                        IconButton(onClick = { selectionMode = true; selectedKeys = emptySet() }, enabled = selectableItems.isNotEmpty()) {
+                            Icon(Icons.Rounded.ArrowDropDown, contentDescription = "选择下载内容")
+                        }
+                    }
+                },
             )
+        },
+        bottomBar = {
+            if (detail != null && selectionMode) {
+                Surface(tonalElevation = 4.dp) {
+                    Button(
+                        onClick = {
+                            val work = detail.summary
+                            val chosen = selectableItems.filter { it.key in selectedKeys }
+                            if (chosen.isNotEmpty()) {
+                                pendingDownloadSelection = DetailDownloadSelection(
+                                    contentId = work.id.value,
+                                    workTitle = work.title,
+                                    author = work.authors.joinToString(" / "),
+                                    contentType = work.type.toDownloadContentType(),
+                                    items = chosen,
+                                )
+                            }
+                        },
+                        enabled = selectedKeys.isNotEmpty(),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                    ) {
+                        Icon(Icons.Rounded.ArrowDropDown, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("下载所选 ${selectedKeys.size} 个${detail.summary.type.downloadUnit()}")
+                    }
+                }
+            }
         },
     ) { padding ->
         when {
@@ -102,9 +169,23 @@ fun DetailScreen(
                 onToggleLibrary = onToggleLibrary,
                 onOpenReading = onOpenReading,
                 onOpenEpisode = onOpenEpisode,
+                selectionMode = selectionMode,
+                selectedKeys = selectedKeys,
+                onToggleSelection = { item ->
+                    selectedKeys = toggleDownloadSelection(selectedKeys, item)
+                },
                 modifier = Modifier.padding(padding),
             )
         }
+    }
+    pendingDownloadSelection?.let { selection ->
+        AlertDialog(
+            onDismissRequest = { pendingDownloadSelection = null },
+            title = { Text("确认加入下载") },
+            text = { Text("将为「${selection.workTitle}」创建 ${selection.items.size} 个下载任务。输出格式：${selection.contentType.downloadFormatLabel()}。下载任务会显示在下载管理中。") },
+            confirmButton = { TextButton(onClick = { pendingDownloadSelection = null; selectionMode = false; selectedKeys = emptySet(); onRequestDownload(selection) }) { Text("确认下载") } },
+            dismissButton = { TextButton(onClick = { pendingDownloadSelection = null }) { Text("再检查一下") } },
+        )
     }
 }
 
@@ -115,6 +196,9 @@ private fun DetailContent(
     onToggleLibrary: () -> Unit,
     onOpenReading: (ContentType, String) -> Unit,
     onOpenEpisode: (ContentId, Episode, EpisodeLine) -> Unit,
+    selectionMode: Boolean,
+    selectedKeys: Set<String>,
+    onToggleSelection: (DownloadSelectionItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val work = detail.summary
@@ -124,7 +208,22 @@ private fun DetailContent(
     val animePlaybackTarget = animeStructure?.let(::defaultAnimePlaybackTarget)
     var reverseOrder by rememberSaveable(work.id.value) { mutableStateOf(false) }
     var descriptionExpanded by rememberSaveable(work.id.value) { mutableStateOf(false) }
-    val orderedChapters = detail.structure.chapters.let { if (reverseOrder) it.asReversed() else it }
+    val downloadableChapters = when (val structure = detail.structure) {
+        is ContentStructure.LightNovel -> if (structure.volumes.isNotEmpty()) {
+            structure.volumes.map { volume ->
+                Chapter(
+                    id = ChapterId(volume.id.value),
+                    title = volume.title,
+                    volumeId = volume.id,
+                    number = volume.number,
+                )
+            }
+        } else {
+            structure.chapters.filter { it.volumeId != null }.distinctBy { it.volumeId }
+        }
+        else -> detail.structure.chapters
+    }
+    val orderedChapters = downloadableChapters.let { if (reverseOrder) it.asReversed() else it }
     val orderedLines = animeStructure?.lines
         ?.let { if (reverseOrder) it.asReversed() else it }
         .orEmpty()
@@ -149,15 +248,10 @@ private fun DetailContent(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
                     WorkCover(
                         work = work,
                         modifier = Modifier.width(128.dp).aspectRatio(0.73f),
@@ -216,7 +310,6 @@ private fun DetailContent(
                         }
                     }
                 }
-            }
         }
 
         item {
@@ -260,19 +353,37 @@ private fun DetailContent(
             }
         }
 
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = displaySourceText(detail.description.ifBlank { "数据源暂未提供作品简介。" }),
+                    style = MaterialTheme.typography.bodyLarge,
+                    maxLines = if (descriptionExpanded) Int.MAX_VALUE else 4,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (detail.description.length > 180) {
+                    TextButton(onClick = { descriptionExpanded = !descriptionExpanded }) {
+                        Text(if (descriptionExpanded) "收起简介" else "展开全部")
+                    }
+                }
+            }
+        }
+
         if (detail.tags.isNotEmpty()) {
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    DetailSectionTitle("作品标签", "${detail.tags.size} 个")
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        items(detail.tags.distinct()) { tag ->
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.secondaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                            ) {
-                                Text(displaySourceText(tag), modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp), style = MaterialTheme.typography.labelMedium)
-                            }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(detail.tags.distinct()) { tag ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        ) {
+                            Text(
+                                displaySourceText(tag),
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
                         }
                     }
                 }
@@ -298,37 +409,23 @@ private fun DetailContent(
         }
 
         item {
-            DetailSectionCard(title = "作品简介") {
-                val description = displaySourceText(detail.description.ifBlank { "数据源暂未提供作品简介。" })
-                Text(
-                    text = description,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = if (descriptionExpanded) Int.MAX_VALUE else 5,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (detail.description.length > 180) {
-                    OutlinedButton(onClick = { descriptionExpanded = !descriptionExpanded }) {
-                        Text(if (descriptionExpanded) "收起简介" else "展开全部")
-                    }
-                }
-            }
-        }
-
-        item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        if (detail.structure is ContentStructure.Anime) "剧集目录" else "作品目录",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    val count = if (detail.structure is ContentStructure.Anime) orderedEpisodes.size else orderedChapters.size
-                    Text("共 $count 项", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val count = if (detail.structure is ContentStructure.Anime) orderedEpisodes.size else orderedChapters.size
+                val directoryTitle = when (detail.structure) {
+                    is ContentStructure.Manga -> "章节目录"
+                    is ContentStructure.LightNovel -> "分卷目录"
+                    is ContentStructure.Anime -> "剧集目录"
                 }
-                if ((if (detail.structure is ContentStructure.Anime) orderedEpisodes.size else orderedChapters.size) > 1) {
+                Text(
+                    "$directoryTitle（$count）",
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+                if (count > 1) {
                     FilterChip(
                         selected = reverseOrder,
                         onClick = { reverseOrder = !reverseOrder },
@@ -355,8 +452,18 @@ private fun DetailContent(
                     count = (lineEpisodes.size + gridColumns - 1) / gridColumns,
                     key = { rowIndex -> "episode-row:${line.id.value}:$rowIndex" },
                 ) { rowIndex ->
-                    EpisodeGridRow(lineEpisodes, rowIndex, gridColumns) { episode ->
-                        onOpenEpisode(work.id, episode, line)
+                    EpisodeGridRow(
+                        episodes = lineEpisodes,
+                        rowIndex = rowIndex,
+                        columns = gridColumns,
+                        lineId = line.id.value,
+                        selectedKeys = selectedKeys,
+                    ) { episode ->
+                        if (selectionMode) {
+                            onToggleSelection(DownloadSelectionItem(episode.id.value, episode.title, line.id.value))
+                        } else {
+                            onOpenEpisode(work.id, episode, line)
+                        }
                     }
                 }
             }
@@ -365,13 +472,23 @@ private fun DetailContent(
                 count = (orderedChapters.size + gridColumns - 1) / gridColumns,
                 key = { rowIndex -> "chapter-row:$rowIndex" },
             ) { rowIndex ->
-                    ChapterGridRow(orderedChapters, rowIndex, gridColumns) { chapter ->
-                        when (detail.structure) {
-                            is ContentStructure.Manga -> onOpenReading(ContentType.MANGA, chapter.id.value)
-                            is ContentStructure.LightNovel -> chapter.volumeId?.let {
-                                onOpenReading(ContentType.LIGHT_NOVEL, it.value)
+                    ChapterGridRow(
+                        chapters = orderedChapters,
+                        rowIndex = rowIndex,
+                        columns = gridColumns,
+                        selectedKeys = selectedKeys,
+                        selectionKey = { chapter -> chapterDownloadItem(detail.structure, chapter)?.key.orEmpty() },
+                    ) { chapter ->
+                        if (selectionMode) {
+                            chapterDownloadItem(detail.structure, chapter)?.let(onToggleSelection)
+                        } else {
+                            when (detail.structure) {
+                                is ContentStructure.Manga -> onOpenReading(ContentType.MANGA, chapter.id.value)
+                                is ContentStructure.LightNovel -> chapter.volumeId?.let {
+                                    onOpenReading(ContentType.LIGHT_NOVEL, it.value)
+                                }
+                                is ContentStructure.Anime -> Unit
                             }
-                            is ContentStructure.Anime -> Unit
                         }
                     }
             }
@@ -425,6 +542,8 @@ private fun EpisodeGridRow(
     episodes: List<Episode>,
     rowIndex: Int,
     columns: Int,
+    lineId: String,
+    selectedKeys: Set<String>,
     onOpenEpisode: (Episode) -> Unit,
 ) {
     CompactGridRow(columns) { column ->
@@ -436,6 +555,7 @@ private fun EpisodeGridRow(
                 modifier = Modifier.weight(1f),
                 title = episode.title.ifBlank { "第 ${episode.number ?: rowIndex * columns + column + 1} 集" },
                 subtitle = episode.durationMs?.let { "${it / 60_000} 分钟" },
+                selected = "$lineId::${episode.id.value}" in selectedKeys,
                 onClick = { onOpenEpisode(episode) },
             )
         }
@@ -447,6 +567,8 @@ private fun ChapterGridRow(
     chapters: List<Chapter>,
     rowIndex: Int,
     columns: Int,
+    selectedKeys: Set<String>,
+    selectionKey: (Chapter) -> String,
     onOpenSection: (Chapter) -> Unit,
 ) {
     CompactGridRow(columns) { column ->
@@ -457,7 +579,8 @@ private fun ChapterGridRow(
             CompactStructureCell(
                 modifier = Modifier.weight(1f),
                 title = chapter.title.ifBlank { "第 ${chapter.number ?: rowIndex * columns + column + 1} 话" },
-                subtitle = chapter.number?.let { "第 $it 话" },
+                subtitle = null,
+                selected = selectionKey(chapter) in selectedKeys,
                 onClick = { onOpenSection(chapter) },
             )
         }
@@ -479,12 +602,15 @@ private fun CompactStructureCell(
     modifier: Modifier,
     title: String,
     subtitle: String?,
+    selected: Boolean = false,
     onClick: (() -> Unit)? = null,
 ) {
     Surface(
         modifier = modifier.then(if (onClick == null) Modifier else Modifier.clickable(onClick = onClick)),
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp).padding(horizontal = 9.dp, vertical = 9.dp),
@@ -507,6 +633,55 @@ private fun CompactStructureCell(
             }
         }
     }
+}
+
+internal fun toggleDownloadSelection(
+    selectedKeys: Set<String>,
+    item: DownloadSelectionItem,
+): Set<String> = if (item.key in selectedKeys) selectedKeys - item.key else selectedKeys + item.key
+
+internal fun detailDownloadItems(detail: WorkDetail): List<DownloadSelectionItem> = when (val structure = detail.structure) {
+    is ContentStructure.Manga -> structure.chapters.map { DownloadSelectionItem(it.id.value, it.title) }
+    is ContentStructure.LightNovel -> if (structure.volumes.isNotEmpty()) {
+        structure.volumes.map { DownloadSelectionItem(it.id.value, it.title) }
+    } else {
+        structure.chapters.mapNotNull { chapter ->
+            chapter.volumeId?.let { DownloadSelectionItem(it.value, chapter.title) }
+        }.distinctBy { it.id }
+    }
+    is ContentStructure.Anime -> structure.episodes.map { episode ->
+        DownloadSelectionItem(episode.id.value, episode.title, episode.lineId.value)
+    }.distinctBy { it.key }
+}
+
+private fun chapterDownloadItem(structure: ContentStructure, chapter: Chapter): DownloadSelectionItem? = when (structure) {
+    is ContentStructure.Manga -> DownloadSelectionItem(chapter.id.value, chapter.title)
+    is ContentStructure.LightNovel -> chapter.volumeId?.let { DownloadSelectionItem(it.value, chapter.title) }
+    is ContentStructure.Anime -> null
+}
+
+private fun ContentType.toDownloadContentType(): DownloadContentType = when (this) {
+    ContentType.MANGA -> DownloadContentType.MANGA
+    ContentType.LIGHT_NOVEL -> DownloadContentType.LIGHT_NOVEL
+    ContentType.ANIME -> DownloadContentType.ANIME
+}
+
+private fun ContentType.downloadUnit(): String = when (this) {
+    ContentType.MANGA -> "章节"
+    ContentType.LIGHT_NOVEL -> "分卷"
+    ContentType.ANIME -> "剧集"
+}
+
+internal fun ContentType.downloadCounterUnit(): String = when (this) {
+    ContentType.MANGA -> "话"
+    ContentType.LIGHT_NOVEL -> "卷"
+    ContentType.ANIME -> "集"
+}
+
+private fun DownloadContentType.downloadFormatLabel(): String = when (this) {
+    DownloadContentType.MANGA -> "CBZ"
+    DownloadContentType.LIGHT_NOVEL -> "EPUB"
+    DownloadContentType.ANIME -> "MP4（HLS 导出）"
 }
 
 private fun WorkStatus.displayName(): String = when (this) {

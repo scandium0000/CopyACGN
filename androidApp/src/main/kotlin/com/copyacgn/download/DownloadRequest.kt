@@ -51,6 +51,9 @@ data class DownloadRequest(
     val description: String = "",
     val taskId: String = UUID.randomUUID().toString(),
     val downloadPermissionConfirmed: Boolean = false,
+    val hlsManifestUrl: String? = null,
+    val requestHeaders: Map<String, String> = emptyMap(),
+    val expiresAtEpochMs: Long? = null,
 )
 
 object CopyDownloadManager {
@@ -96,6 +99,9 @@ object CopyDownloadManager {
             put("sourceId", request.sourceId.take(128))
             put("author", request.author.take(300))
             put("description", request.description.take(4_000))
+            put("hlsManifestUrl", request.hlsManifestUrl ?: JSONObject.NULL)
+            put("expiresAtEpochMs", request.expiresAtEpochMs ?: JSONObject.NULL)
+            put("requestHeaders", JSONObject(request.requestHeaders))
             put("resources", resourcesJson)
         }
         check(
@@ -103,7 +109,8 @@ object CopyDownloadManager {
                 .putString(KEY_PREFIX + safeTaskId, json.toString()).commit(),
         ) { "无法保存下载任务请求。" }
 
-        val work = OneTimeWorkRequestBuilder<CopyDownloadWorker>()
+        val workerClass = if (request.hlsManifestUrl != null) CopyHlsDownloadWorker::class.java else CopyDownloadWorker::class.java
+        val work = androidx.work.OneTimeWorkRequest.Builder(workerClass)
             .setInputData(workDataOf(CopyDownloadWorker.INPUT_TASK_ID to safeTaskId))
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30L, TimeUnit.SECONDS)
@@ -148,7 +155,9 @@ object CopyDownloadManager {
     suspend fun resume(context: Context, taskId: String): Unit = withContext(Dispatchers.IO) {
         val id = safeTaskId(taskId)
         if (request(context, id) == null) return@withContext
-        val work = OneTimeWorkRequestBuilder<CopyDownloadWorker>()
+        val requestJson = request(context, id) ?: return@withContext
+        val workerClass = if (requestJson.optString("hlsManifestUrl").startsWith("https://", true)) CopyHlsDownloadWorker::class.java else CopyDownloadWorker::class.java
+        val work = androidx.work.OneTimeWorkRequest.Builder(workerClass)
             .setInputData(workDataOf(CopyDownloadWorker.INPUT_TASK_ID to id))
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30L, TimeUnit.SECONDS)
@@ -291,14 +300,27 @@ object CopyDownloadManager {
             "数据源尚未明确允许离线下载；不能把可阅读/可播放资源自动当作下载授权。"
         }
         require(request.title.isNotBlank() && request.contentId.isNotBlank() && request.sourceId.isNotBlank())
-        require(request.resources.isNotEmpty() && request.resources.size <= MAX_RESOURCES)
         require(request.taskId.matches(Regex("^[A-Za-z0-9_-]{8,64}$")))
+        require(request.resources.size <= MAX_RESOURCES)
+        require(request.requestHeaders.size <= 32)
+        request.requestHeaders.forEach { (name, value) ->
+            require(name.isNotBlank() && name.length <= 128 && name.none { it == '\r' || it == '\n' })
+            require(value.length <= 4_096 && value.none { it == '\r' || it == '\n' })
+        }
         val expected = when (request.packageType) {
             DownloadPackage.EPUB -> DownloadContentType.LIGHT_NOVEL
             DownloadPackage.CBZ -> DownloadContentType.MANGA
             DownloadPackage.MP4 -> DownloadContentType.ANIME
         }
         require(request.contentType == expected) { "Package type and content type do not match." }
+        if (request.hlsManifestUrl != null) {
+            require(request.packageType == DownloadPackage.MP4 && request.contentType == DownloadContentType.ANIME)
+            require(request.resources.isEmpty()) { "HLS plans must not mix a raw resource list with a manifest." }
+            requireSafeHttpsUrl(request.hlsManifestUrl)
+            require(request.expiresAtEpochMs == null || request.expiresAtEpochMs > 0L)
+            return
+        }
+        require(request.resources.isNotEmpty())
         val names = request.resources.map { safeRelativePath(it.fileName) }
         require(names.distinct().size == names.size) { "Duplicate package resource path." }
         request.resources.forEach { resource ->
@@ -322,15 +344,13 @@ object CopyDownloadManager {
                 val resource = request.resources.single()
                 require(resource.textContent == null && resource.url?.startsWith("https://", true) == true)
                 val mediaUrl = resource.url ?: throw IllegalArgumentException("MP4 URL is missing.")
-                require(resource.textContent == null && mediaUrl.startsWith("https://", true))
                 val parsed = URL(mediaUrl)
-                val urlPath = parsed.path.trimEnd('/').lowercase()
-                val suffix = urlPath.substringAfterLast('.', "")
+                val suffix = parsed.path.trimEnd('/').substringAfterLast('.', "").lowercase()
                 require(suffix !in setOf("m3u8", "mpd", "m4s", "ts")) {
-                    "HLS/DASH manifests and media segments cannot be packaged as standalone MP4 files."
+                    "HLS/DASH manifests and media segments must use the HLS export worker, not the direct-MP4 path."
                 }
                 require(suffix == "mp4" || resource.mimeType.equals("video/mp4", true)) {
-                    "MP4 packaging accepts only a direct MP4 file URL, not a playlist or segment."
+                    "Direct MP4 packaging accepts only an MP4 file URL."
                 }
             }
         }

@@ -51,7 +51,11 @@ import java.io.File
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 class DownloadCenterActivity : ComponentActivity() {
@@ -73,6 +77,7 @@ class DownloadCenterActivity : ComponentActivity() {
         var fileToDelete by remember { mutableStateOf<File?>(null) }
         var pendingExport by remember { mutableStateOf<File?>(null) }
         var notice by remember { mutableStateOf<String?>(null) }
+        val refreshMutex = remember { Mutex() }
 
         val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
             val source = pendingExport
@@ -90,8 +95,8 @@ class DownloadCenterActivity : ComponentActivity() {
             }
         }
 
-        fun refresh() {
-            scope.launch {
+        suspend fun refresh() {
+            refreshMutex.withLock {
                 loading = true
                 try {
                     val snapshot = withContext(Dispatchers.IO) {
@@ -104,8 +109,10 @@ class DownloadCenterActivity : ComponentActivity() {
                     }
                     works = snapshot.first
                     files = snapshot.second
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (failure: Exception) {
-                    notice = failure.message ?: "无法读取下载队列。"
+                    notice = failure.message ?: "无法读取下载队列，将自动重试。"
                 } finally {
                     loading = false
                 }
@@ -125,13 +132,18 @@ class DownloadCenterActivity : ComponentActivity() {
             }
         }
 
-        LaunchedEffect(Unit) { refresh() }
+        LaunchedEffect(Unit) {
+            while (isActive) {
+                refresh()
+                delay(1_200L)
+            }
+        }
 
         Scaffold(topBar = {
             TopAppBar(
                 title = { Text("下载与离线") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回") } },
-                actions = { IconButton(onClick = { refresh() }) { Icon(Icons.Rounded.Refresh, contentDescription = "刷新") } },
+                actions = { IconButton(onClick = { scope.launch { refresh() } }) { Icon(Icons.Rounded.Refresh, contentDescription = "刷新") } },
             )
         }) { padding ->
             LazyColumn(
@@ -237,9 +249,15 @@ class DownloadCenterActivity : ComponentActivity() {
                 Text(statusLabel(task.status), style = MaterialTheme.typography.bodySmall)
                 Text("执行器：${work?.state?.name ?: "未登记"}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (task.status == DownloadStatus.DOWNLOADING) {
-                    val progress = task.totalBytes?.takeIf { it > 0L }?.let { (task.progressBytes.toFloat() / it).coerceIn(0f, 1f) }
-                    if (progress != null) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
-                    Text("${formatBytes(task.progressBytes)}${task.totalBytes?.let { " / ${formatBytes(it)}" }.orEmpty()}", style = MaterialTheme.typography.labelSmall)
+                    val hlsProgress = work?.progress?.getInt("hls_progress", -1) ?: -1
+                    if (task.outputFormat.name == "MP4" && hlsProgress >= 0) {
+                        LinearProgressIndicator(progress = { (hlsProgress / 100f).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                        Text("HLS 下载与 MP4 封装：$hlsProgress%", style = MaterialTheme.typography.labelSmall)
+                    } else {
+                        val progress = task.totalBytes?.takeIf { it > 0L }?.let { (task.progressBytes.toFloat() / it).coerceIn(0f, 1f) }
+                        if (progress != null) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                        Text("${formatBytes(task.progressBytes)}${task.totalBytes?.let { " / ${formatBytes(it)}" }.orEmpty()}", style = MaterialTheme.typography.labelSmall)
+                    }
                 }
                 task.errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                 task.outputPath?.let { Text("已保存：${File(it).name}", style = MaterialTheme.typography.bodySmall) }

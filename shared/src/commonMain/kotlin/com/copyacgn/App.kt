@@ -57,6 +57,15 @@ import com.copyacgn.data.repository.SettingsReaderPreferencesRepository
 import com.copyacgn.domain.model.ContentId
 import com.copyacgn.domain.model.ContentType
 import com.copyacgn.domain.model.ContentStructure
+import com.copyacgn.domain.model.ChapterId
+import com.copyacgn.domain.model.VolumeId
+import com.copyacgn.domain.model.DownloadPlan
+import com.copyacgn.domain.model.DownloadPlanFactory
+import com.copyacgn.domain.model.DetailDownloadSelection
+import com.copyacgn.domain.model.DownloadContentType
+import com.copyacgn.domain.model.DownloadFormat
+import com.copyacgn.domain.model.PlaybackProtocol
+import com.copyacgn.domain.repository.ReadingContentRepository
 import com.copyacgn.domain.model.ProviderId
 import com.copyacgn.domain.playback.AnimePlaybackAttempt
 import com.copyacgn.domain.playback.AnimePlaybackCoordinator
@@ -126,6 +135,7 @@ fun App(
     onOpenLocalVideos: (() -> Unit)? = null,
     onOpenDownloads: (() -> Unit)? = null,
     onPlayOnlineVideo: ((AnimePlaybackCoordinator, AnimePlaybackAttempt, String) -> Unit)? = null,
+    onQueueDownloadPlans: ((List<DownloadPlan>) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val navController = rememberNavController()
@@ -335,6 +345,33 @@ fun App(
                         onBack = { navController.popBackStack() },
                         onToggleLibrary = controller::toggleCurrentLibraryEntry,
                         onRetry = { controller.openWork(contentId) },
+                        onRequestDownload = { selection ->
+                            scope.launch {
+                                try {
+                                    val activeDetail = state.detail
+                                    val plans = buildDownloadPlans(
+                                        selection = selection,
+                                        providerId = state.currentProviderId,
+                                        readingRepository = controller.readingContentRepository,
+                                        workCoverUrl = activeDetail?.summary?.coverUrl,
+                                        animeStructure = activeDetail?.structure as? ContentStructure.Anime,
+                                        resolvePlayback = builtInProvider::resolvePlayback,
+                                    )
+                                    if (plans.isEmpty()) {
+                                        snackbarHostState.showSnackbar("没有可加入下载队列的内容。")
+                                    } else if (onQueueDownloadPlans == null) {
+                                        snackbarHostState.showSnackbar("当前平台暂不支持后台下载。")
+                                    } else {
+                                        onQueueDownloadPlans.invoke(plans)
+                                        snackbarHostState.showSnackbar("已提交 ${plans.size} 个下载任务。")
+                                    }
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (failure: Throwable) {
+                                    snackbarHostState.showSnackbar("创建下载任务失败：${failure.message?.takeIf(String::isNotBlank) ?: "未知错误"}")
+                                }
+                            }
+                        },
                         onOpenEpisode = { selectedContentId, episode, line ->
                             when {
                                 isResolvingEpisode -> Unit
@@ -531,6 +568,76 @@ fun App(
                         hostState = snackbarHostState,
                         modifier = Modifier.align(Alignment.BottomCenter),
                     )
+                }
+            }
+        }
+    }
+}
+
+private suspend fun buildDownloadPlans(
+    selection: DetailDownloadSelection,
+    providerId: ProviderId,
+    readingRepository: ReadingContentRepository,
+    workCoverUrl: String?,
+    animeStructure: ContentStructure.Anime?,
+    resolvePlayback: suspend (com.copyacgn.domain.model.PlaybackRequest) -> com.copyacgn.domain.model.PlaybackSource,
+): List<DownloadPlan> {
+    val contentId = ContentId(selection.contentId)
+    val sourceId = selection.contentId.substringBefore(':').takeIf(String::isNotBlank) ?: providerId.value
+    return when (selection.contentType) {
+        DownloadContentType.MANGA -> selection.items.map { item ->
+            val chapter = readingRepository.mangaChapter(providerId, contentId, ChapterId(item.id))
+            DownloadPlanFactory.mangaChapter(contentId, sourceId, selection.workTitle, chapter)
+        }
+        DownloadContentType.LIGHT_NOVEL -> selection.items.map { item ->
+            val volume = readingRepository.novelVolume(providerId, contentId, VolumeId(item.id))
+            DownloadPlanFactory.novelVolume(
+                contentId = contentId,
+                sourceId = sourceId,
+                workTitle = selection.workTitle,
+                author = selection.author,
+                volume = volume,
+                coverUrl = workCoverUrl,
+            )
+        }
+        DownloadContentType.ANIME -> {
+            val structure = animeStructure ?: error("动漫剧集目录已失效，请刷新详情后重试。")
+            selection.items.map { item ->
+                val lineId = item.groupId ?: error("剧集线路信息缺失。")
+                val line = structure.lines.firstOrNull { it.id.value == lineId }
+                    ?: error("所选剧集线路已不存在，请刷新详情后重试。")
+                val episode = structure.episodes.firstOrNull { it.id.value == item.id && it.lineId.value == lineId }
+                    ?: error("所选剧集已不存在，请刷新详情后重试。")
+                val coordinator = createEpisodePlaybackCoordinator(
+                    structure = structure,
+                    contentId = contentId,
+                    line = line,
+                    episode = episode,
+                    resolver = resolvePlayback,
+                ) ?: error("当前剧集未匹配到有效播放线路。")
+                try {
+                    when (val resolution = coordinator.resolveNextPlayable()) {
+                        is AnimePlaybackResolution.Ready -> {
+                            val source = resolution.attempt.source
+                            require(source.protocol == PlaybackProtocol.HLS) {
+                                "该动漫线路没有返回 HLS 播放清单，不能按 HLS 导出。"
+                            }
+                            DownloadPlanFactory.animeHls(
+                                contentId = contentId,
+                                sourceId = sourceId,
+                                workTitle = selection.workTitle,
+                                episodeTitle = episode.title,
+                                manifestUrl = source.uri,
+                                requestHeaders = source.requestHeaders,
+                                expiresAtEpochMs = source.expiresAtEpochMs,
+                            )
+                        }
+                        is AnimePlaybackResolution.Exhausted -> error("剧集播放清单解析失败：${resolution.lastError ?: "没有可用线路"}")
+                        AnimePlaybackResolution.Closed -> error("剧集解析已关闭。")
+                        AnimePlaybackResolution.AlreadyPlaying, AnimePlaybackResolution.AlreadyResolving -> error("剧集正在处理中，请稍后重试。")
+                    }
+                } finally {
+                    coordinator.close()
                 }
             }
         }

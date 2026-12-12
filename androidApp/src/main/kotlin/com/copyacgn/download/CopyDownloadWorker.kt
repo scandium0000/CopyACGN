@@ -571,6 +571,6 @@ class CopyDownloadWorker(context: Context, params: WorkerParameters) : Coroutine
         private const val PROGRESS_PERSIST_INTERVAL_BYTES = 1L * 1024L * 1024L
         private const val MAX_RETRY_ATTEMPTS = 5
         private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "gif")
-        private val DOWNLOAD_SEMAPHORE = Semaphore(2)
+        internal val DOWNLOAD_SEMAPHORE = Semaphore(2)
     }
 }

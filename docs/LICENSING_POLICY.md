@@ -30,7 +30,7 @@ Contributions to original project files are accepted under Apache-2.0 unless a c
 
 ## V1-A Android playback dependency
 
-- AndroidX Media3 `1.11.1` is added through `androidx.media3:media3-exoplayer` and `androidx.media3:media3-ui`. The upstream project is distributed under Apache License 2.0.
+- AndroidX Media3 `1.11.1` is used through `androidx.media3:media3-exoplayer`, `androidx.media3:media3-exoplayer-hls`, `androidx.media3:media3-ui`, `androidx.media3:media3-transformer`, and `androidx.media3:media3-effect`. The upstream project is distributed under Apache License 2.0.
 - No LGPL/GPL media framework or decoder extension is introduced by V1-A. Do not replace or supplement this dependency with a differently licensed media runtime without a separate licensing decision and explicit approval.
 - Keep the exact dependency versions pinned and update `THIRD_PARTY_NOTICES.md` when they change. Before releasing binaries, inspect the complete resolved runtime dependency graph and include all required third-party license/NOTICE texts.
 - The root Apache-2.0 license applies to original CopyACGN material; third-party components remain under their own license terms. Apache-2.0 software licensing does not grant rights to video works or clear every media codec/container patent.

@@ -66,7 +66,7 @@ Before distributing application binaries, generate and review a complete depende
 
 ## AndroidX Media3 (ExoPlayer)
 
-- Dependencies: `androidx.media3:media3-exoplayer:1.11.1` and `androidx.media3:media3-ui:1.11.1`.
+- Dependencies: `androidx.media3:media3-exoplayer:1.11.1`, `androidx.media3:media3-exoplayer-hls:1.11.1`, `androidx.media3:media3-ui:1.11.1`, `androidx.media3:media3-transformer:1.11.1`, and `androidx.media3:media3-effect:1.11.1`.
 - Upstream repository: https://github.com/androidx/media
 - License: Apache License 2.0 (`Apache-2.0`); upstream license and notices remain authoritative.
 - Use in CopyACGN: Android-only local-file playback through the public Media3 APIs. No Media3 source files are copied into this repository.
