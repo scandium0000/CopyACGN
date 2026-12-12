@@ -1,4 +1,5 @@
-name: CI
+# SPDX-License-Identifier: Apache-2.0
+name: CopyACGN Android Emulator CI and Split Artifacts
 
 on:
   push:
@@ -11,16 +12,19 @@ permissions:
   contents: read
 
 concurrency:
-  group: copyacgn-ci-${{ github.ref }}
+  group: copyacgn-android-ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  test-and-build:
-    name: Shared tests, Android/Desktop builds and Android emulator smoke tests
+  android-verify:
+    name: Build, emulator tests and split artifacts
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
 
     steps:
+      # --------------------------------------------------
+      # 1. Checkout and toolchain
+      # --------------------------------------------------
       - name: Checkout CopyACGN
         uses: actions/checkout@v7
 
@@ -33,90 +37,180 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
+      - name: Prepare CI artifact directory
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p ci-artifacts
+
+      # --------------------------------------------------
+      # 2. Android SDK and emulator image
+      # --------------------------------------------------
       - name: Install Android SDK Platform 37.2
         shell: bash
         run: |
           set -euo pipefail
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
-          if [ -z "$SDK_ROOT" ]; then
-            echo "ANDROID_HOME and ANDROID_SDK_ROOT are not set."
-            exit 1
-          fi
-          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
-          if [ ! -x "$SDKMANAGER" ]; then
-            echo "sdkmanager not found at: $SDKMANAGER"
-            exit 1
-          fi
-          LICENSE_INPUT="$(printf 'y\n%.0s' {1..30})"
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses <<< "$LICENSE_INPUT"
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platforms;android-37.2"
-          # Log available API 37 packages for diagnostics.
-          echo "=== Available API 37 packages ==="
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --list 2>/dev/null | grep "android-37" | grep -v "sources" | head -40 || true
-          # Pre-install the system image and build-tools so the emulator-runner
-          # (which derives package names from api-level) finds them already present.
-          echo "=== Pre-installing API 37.0 system image and build-tools ==="
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "system-images;android-37.0;google_apis;x86_64" || echo "system-image preinstall failed, emulator-runner will retry"
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "build-tools;37.0.0" || echo "build-tools preinstall failed, emulator-runner will retry"
 
-      - name: Verify Shared Tests and Android/Desktop Builds
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+
+          if [ -z "$SDK_ROOT" ]; then
+            echo "::error::ANDROID_HOME and ANDROID_SDK_ROOT are not set."
+            exit 1
+          fi
+
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+
+          if [ ! -x "$SDKMANAGER" ]; then
+            echo "::error::sdkmanager not found: $SDKMANAGER"
+            exit 1
+          fi
+
+          LICENSE_INPUT="$(printf 'y\n%.0s' {1..30})"
+
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses <<< "$LICENSE_INPUT"
+
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
+            --install "platforms;android-37.2"
+
+          # Preinstall the emulator image and build tools.
+          # The emulator runner can retry these packages if necessary.
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
+            --install "system-images;android-37.0;google_apis;x86_64" \
+            || echo "::warning::System image preinstall failed; emulator runner will retry."
+
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
+            --install "build-tools;37.0.0" \
+            || echo "::warning::Build tools preinstall failed; emulator runner will retry."
+
+      # --------------------------------------------------
+      # 3. Shared tests, Android unit tests and builds
+      # --------------------------------------------------
+      - name: Run shared tests and build Android/Desktop
         shell: bash
         run: |
           set -euo pipefail
-          ./gradlew --no-daemon \
-            :shared:allTests \
-            :androidApp:assembleDebug \
-            :desktopApp:assemble
+          mkdir -p ci-artifacts
 
+          ./gradlew --no-daemon --stacktrace \
+            :shared:allTests \
+            :androidApp:testDebugUnitTest \
+            :androidApp:assembleDebug \
+            :desktopApp:assemble \
+            2>&1 | tee ci-artifacts/build-and-unit-tests.log
+
+      # --------------------------------------------------
+      # 4. Enable hardware acceleration for the emulator
+      # --------------------------------------------------
       - name: Enable KVM for Android Emulator
         shell: bash
         run: |
           set -euo pipefail
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
+      # --------------------------------------------------
+      # 5. Real Android emulator instrumentation tests
+      # --------------------------------------------------
       - name: Run Android UI smoke tests on API 37 emulator
         uses: reactivecircus/android-emulator-runner@v2
         env:
-          # android-emulator-runner does not propagate GitHub's default workspace
-          # variables into this script shell; pass the destination explicitly.
           CI_ARTIFACTS: ${{ github.workspace }}/ci-artifacts
         with:
           api-level: "37.0"
           target: google_apis
           arch: x86_64
-          # A lower-resolution AVD reduces SwiftShader software-rendering pressure.
+
           profile: pixel_2
           cores: 2
           ram-size: 2048M
           heap-size: 512M
+
           emulator-boot-timeout: 600
           disable-animations: true
-          # Keep the emulator deterministic in CI and do not restore a stale snapshot.
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
-          # The helper performs boot settling, per-attempt diagnostics and a single
-          # retry only when a confirmed Android SystemUI ANR occurs.
+
+          emulator-options: >-
+            -no-window
+            -gpu swiftshader_indirect
+            -no-snapshot
+            -noaudio
+            -no-boot-anim
+            -camera-back none
+
           script: |-
-            bash .github/scripts/run-android-smoke-tests.sh
+            set -euo pipefail
+            mkdir -p "$CI_ARTIFACTS"
 
-      - name: Upload Android instrumentation test results and emulator diagnostics
+            bash .github/scripts/run-android-smoke-tests.sh \
+              2>&1 | tee "$CI_ARTIFACTS/android-emulator-smoke.log"
+
+      # --------------------------------------------------
+      # 6. Build metadata
+      # This step also runs when emulator tests fail.
+      # --------------------------------------------------
+      - name: Generate build metadata
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p ci-artifacts
+
+          {
+            echo "Project: CopyACGN"
+            echo "Commit: $GITHUB_SHA"
+            echo "Branch: $GITHUB_REF_NAME"
+            echo "Workflow: $GITHUB_WORKFLOW"
+            echo "Run ID: $GITHUB_RUN_ID"
+            echo "Run URL: https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "Event: $GITHUB_EVENT_NAME"
+            echo "Runner: $RUNNER_OS"
+            echo "Generated UTC: $(date -u '+%Y-%m-%d %H:%M:%S')"
+          } > ci-artifacts/build-metadata.txt
+
+      # --------------------------------------------------
+      # 7. APK artifact
+      # This artifact contains ONLY the Android debug APK.
+      # GitHub automatically packages each artifact as a ZIP
+      # when the user downloads it.
+      # --------------------------------------------------
+      - name: Upload Android APK ZIP
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: CopyACGN-Android-instrumented-test-results
-          path: |
-            androidApp/build/reports/androidTests/connected/**
-            androidApp/build/outputs/androidTest-results/connected/**
-            ci-artifacts/**
-          if-no-files-found: warn
-          retention-days: 14
-
-      - name: Upload Android Debug APK
-        if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: CopyACGN-Android-debug
+          name: CopyACGN-Android-APK
           path: androidApp/build/outputs/apk/debug/*.apk
           if-no-files-found: warn
+          compression-level: 0
+          retention-days: 14
+
+      # --------------------------------------------------
+      # 8. Other files artifact
+      # APK files are deliberately excluded from this artifact.
+      # --------------------------------------------------
+      - name: Upload other build files and test reports ZIP
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: CopyACGN-Other-Files
+          path: |
+            ci-artifacts/**
+
+            androidApp/build/reports/androidTests/connected/**
+            androidApp/build/outputs/androidTest-results/connected/**
+
+            androidApp/build/reports/tests/**
+            androidApp/build/test-results/**
+
+            shared/build/reports/**
+            shared/build/test-results/**
+
+            desktopApp/build/reports/**
+            desktopApp/build/compose/binaries/main/**
+            desktopApp/build/libs/**
+
+          if-no-files-found: warn
+          compression-level: 6
           retention-days: 14
