@@ -14,6 +14,7 @@
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity android:name=".download.DownloadCenterActivity" android:exported="false" />
+        <activity android:name=".download.OfflineArchiveReaderActivity" android:exported="false" />
         <activity
             android:name=".media.local.LocalVideoLibraryActivity"
             android:exported="false" />

@@ -42,7 +42,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.copyacgn.domain.model.DownloadStatus
@@ -254,9 +253,25 @@ class DownloadCenterActivity : ComponentActivity() {
                         LinearProgressIndicator(progress = { (hlsProgress / 100f).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
                         Text("HLS 下载与 MP4 封装：$hlsProgress%", style = MaterialTheme.typography.labelSmall)
                     } else {
-                        val progress = task.totalBytes?.takeIf { it > 0L }?.let { (task.progressBytes.toFloat() / it).coerceIn(0f, 1f) }
-                        if (progress != null) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
-                        Text("${formatBytes(task.progressBytes)}${task.totalBytes?.let { " / ${formatBytes(it)}" }.orEmpty()}", style = MaterialTheme.typography.labelSmall)
+                        val completedResources = work?.progress?.getInt("completed_resources", 0) ?: 0
+                        val resourceCount = work?.progress?.getInt("resource_count", 0) ?: 0
+                        val currentBytes = work?.progress?.getLong("current_resource_bytes", -1L) ?: -1L
+                        val currentTotal = work?.progress?.getLong("current_resource_total", -1L) ?: -1L
+                        if (currentTotal > 0L) {
+                            LinearProgressIndicator(
+                                progress = { (currentBytes.toFloat() / currentTotal).coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        } else {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                        val resourceStatus = if (resourceCount > 0) "已完成 $completedResources/$resourceCount 个资源 · 当前资源" else "正在准备资源"
+                        val currentStatus = if (currentBytes >= 0L && currentTotal > 0L) {
+                            "${formatBytes(currentBytes)} / ${formatBytes(currentTotal)}"
+                        } else if (currentBytes >= 0L) {
+                            "${formatBytes(currentBytes)} · 总大小未知"
+                        } else ""
+                        Text("$resourceStatus $currentStatus".trim(), style = MaterialTheme.typography.labelSmall)
                     }
                 }
                 task.errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
@@ -292,20 +307,23 @@ class DownloadCenterActivity : ComponentActivity() {
     }
 
     private fun openFile(file: File) {
-        val mime = when (file.extension.lowercase()) {
-            "epub" -> "application/epub+zip"
-            "cbz" -> "application/vnd.comicbook+zip"
-            "mp4" -> "video/mp4"
-            else -> "application/octet-stream"
-        }
         runCatching {
-            val uri = FileProvider.getUriForFile(this, "$packageName.downloadfiles", file)
-            startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, mime)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }, "使用应用打开文件"))
+            val root = CopyDownloadManager.outputRoot(this).canonicalFile
+            val safeFile = file.canonicalFile
+            require(safeFile.path.startsWith(root.path + File.separator) && safeFile.isFile) {
+                "文件不在 CopyACGN 下载目录内。"
+            }
+            when (safeFile.extension.lowercase(Locale.ROOT)) {
+                "cbz", "epub" -> startActivity(Intent(this, OfflineArchiveReaderActivity::class.java).apply {
+                    putExtra(OfflineArchiveReaderActivity.EXTRA_FILE_PATH, safeFile.absolutePath)
+                })
+                "mp4" -> startActivity(Intent(this, com.copyacgn.media.local.LocalVideoLibraryActivity::class.java).apply {
+                    putExtra(com.copyacgn.media.local.LocalVideoLibraryActivity.EXTRA_DOWNLOAD_FILE, safeFile.absolutePath)
+                })
+                else -> error("不支持的离线文件格式。")
+            }
         }.onFailure {
-            Toast.makeText(this, it.message ?: "没有可用的文件查看应用。", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, it.message ?: "无法在 CopyACGN 内打开文件。", Toast.LENGTH_LONG).show()
         }
     }
 

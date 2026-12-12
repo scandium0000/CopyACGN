@@ -13,7 +13,7 @@ data class MangaPage(
     init {
         require(id.isNotBlank()) { "Manga page ID must not be blank." }
         require(index >= 0) { "Manga page index must not be negative." }
-        require(imageUrl.startsWith("https://")) { "Manga pages must use HTTPS image URLs." }
+        require(isSupportedReadingImageUri(imageUrl)) { "Manga pages must use HTTPS or an app-controlled content URI." }
     }
 }
 
@@ -80,9 +80,22 @@ data class NovelVolumeContent(
         require(blocks.all { it.anchor.isNotBlank() && it.characterOffset >= 0 }) {
             "Novel blocks require stable anchors and non-negative character offsets."
         }
-        require(blocks.filterIsInstance<NovelContentBlock.Illustration>().all { it.imageUrl.startsWith("https://") }) {
-            "Novel illustrations must use HTTPS image URLs."
+        require(blocks.filterIsInstance<NovelContentBlock.Illustration>().all { isSupportedReadingImageUri(it.imageUrl) }) {
+            "Novel illustrations must use HTTPS or an app-controlled content URI."
         }
         require(!isLocked || blocks.isEmpty()) { "Locked novel volumes must not expose content blocks." }
     }
+}
+
+
+/**
+ * Shared reader models accept network HTTPS images and only this app's FileProvider content URIs.
+ * File paths and arbitrary content providers are intentionally rejected.
+ */
+private fun isSupportedReadingImageUri(value: String): Boolean {
+    if (value.startsWith("https://", ignoreCase = true)) return true
+    if (!value.startsWith("content://", ignoreCase = true)) return false
+    val authority = value.removePrefix("content://").substringBefore('/')
+    return authority.equals("com.copyacgn.downloadfiles", ignoreCase = true) &&
+        !value.contains('\\')
 }

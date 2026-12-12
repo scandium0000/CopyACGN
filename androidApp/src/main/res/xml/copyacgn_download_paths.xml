@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <cache-path
+        name="copyacgn_offline_reader_cache"
+        path="offline-reader/" />
     <external-files-path
         name="copyacgn_external_downloads"
         path="Download/CopyACGN/" />

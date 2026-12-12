@@ -77,12 +77,30 @@ import org.json.JSONObject
 import java.util.Locale
 
 class LocalVideoLibraryActivity : ComponentActivity() {
+    companion object {
+        const val EXTRA_DOWNLOAD_FILE = "com.copyacgn.extra.DOWNLOAD_FILE"
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        val initialUri = intent.getStringExtra(EXTRA_DOWNLOAD_FILE)?.let { raw ->
+            runCatching {
+                val root = com.copyacgn.download.CopyDownloadManager.outputRoot(this).canonicalFile
+                val file = java.io.File(raw).canonicalFile
+                require(file.path.startsWith(root.path + java.io.File.separator) && file.isFile)
+                val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.downloadfiles", file)
+                val store = LocalVideoStore(this)
+                store.addOrUpdate(uri.toString(), file.name, "video/mp4", file.length())
+                uri.toString()
+            }.getOrElse {
+                android.widget.Toast.makeText(this, "下载视频路径无效或不在应用下载目录内。", android.widget.Toast.LENGTH_LONG).show()
+                null
+            }
+        }
         setContent {
             MaterialTheme {
-                LocalVideoLibraryApp(activity = this, onClose = { finish() })
+                LocalVideoLibraryApp(activity = this, onClose = { finish() }, initialUri = initialUri)
             }
         }
     }
@@ -93,10 +111,11 @@ class LocalVideoLibraryActivity : ComponentActivity() {
 private fun LocalVideoLibraryApp(
     activity: ComponentActivity,
     onClose: () -> Unit,
+    initialUri: String? = null,
 ) {
     val store = remember(activity) { LocalVideoStore(activity) }
     var entries by remember { mutableStateOf(store.entries()) }
-    var selected by remember { mutableStateOf<LocalVideoEntry?>(null) }
+    var selected by remember { mutableStateOf<LocalVideoEntry?>(initialUri?.let { uri -> entries.firstOrNull { it.uri == uri } }) }
     var message by remember { mutableStateOf<String?>(null) }
     var pendingRemoval by remember { mutableStateOf<LocalVideoEntry?>(null) }
 

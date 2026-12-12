@@ -48,11 +48,12 @@ class CopyDownloadWorker(context: Context, params: WorkerParameters) : Coroutine
 
         return try {
             setForeground(createForeground(id, "正在准备下载"))
-            CopyDownloadManager.updateTask(applicationContext, id, DownloadStatus.PREPARING)
+            CopyDownloadManager.updateTask(applicationContext, id, DownloadStatus.PREPARING, clearTotalBytes = true)
             val downloaded = ArrayList<Pair<JSONObject, File>>(resources.length())
 
             for (index in 0 until resources.length()) {
                 ensureActive()
+                val resourceCount = resources.length()
                 val item = resources.getJSONObject(index)
                 val relativeName = safeRelativePath(item.getString("fileName"))
                 val target = File(workDir, relativeName).apply { parentFile?.mkdirs() }
@@ -67,6 +68,12 @@ class CopyDownloadWorker(context: Context, params: WorkerParameters) : Coroutine
                     if (packageType == DownloadPackage.MP4) verifyMp4(target)
                     totalDone += target.length()
                     downloaded += item to target
+                    setProgress(workDataOf(
+                        "task_id" to id, "completed_resources" to downloaded.size,
+                        "resource_index" to index, "resource_count" to resourceCount,
+                        "current_resource_bytes" to target.length(), "current_resource_total" to target.length(),
+                        "bytes" to totalDone,
+                    ))
                     continue
                 }
                 val stagedPath = item.optString("stagedPath").takeUnless { it.isBlank() || it == "null" }
@@ -79,6 +86,12 @@ class CopyDownloadWorker(context: Context, params: WorkerParameters) : Coroutine
                     staged.copyTo(target, overwrite = true)
                     totalDone += target.length()
                     downloaded += item to target
+                    setProgress(workDataOf(
+                        "task_id" to id, "completed_resources" to downloaded.size,
+                        "resource_index" to index, "resource_count" to resourceCount,
+                        "current_resource_bytes" to target.length(), "current_resource_total" to target.length(),
+                        "bytes" to totalDone,
+                    ))
                     continue
                 }
 
@@ -91,12 +104,16 @@ class CopyDownloadWorker(context: Context, params: WorkerParameters) : Coroutine
                     }
                 }
                 val partial = File(workDir, "$relativeName.part").apply { parentFile?.mkdirs() }
-                CopyDownloadManager.updateTask(applicationContext, id, DownloadStatus.DOWNLOADING, totalDone)
+                CopyDownloadManager.updateTask(applicationContext, id, DownloadStatus.DOWNLOADING, totalDone, clearTotalBytes = true)
                 downloadResumable(url, partial, packageType, item.optString("mimeType").takeUnless { it == "null" || it.isBlank() }) { current, total ->
                     setProgress(workDataOf(
                         "task_id" to id,
+                        "completed_resources" to downloaded.size,
+                        "resource_index" to index,
+                        "resource_count" to resourceCount,
+                        "current_resource_bytes" to current,
+                        "current_resource_total" to (total ?: -1L),
                         "bytes" to (totalDone + current),
-                        "total" to total,
                     ))
                     setForeground(createForeground(id, "下载中：${File(relativeName).name}"))
                     if (totalDone + current - lastPersistedProgress >= PROGRESS_PERSIST_INTERVAL_BYTES) {
@@ -106,7 +123,8 @@ class CopyDownloadWorker(context: Context, params: WorkerParameters) : Coroutine
                             id,
                             DownloadStatus.DOWNLOADING,
                             progressBytes = totalDone + current,
-                            totalBytes = total?.let { it + totalDone },
+                            totalBytes = null,
+                            clearTotalBytes = true,
                         )
                     }
                 }
@@ -123,7 +141,7 @@ class CopyDownloadWorker(context: Context, params: WorkerParameters) : Coroutine
             }
 
             ensureActive()
-            CopyDownloadManager.updateTask(applicationContext, id, DownloadStatus.PACKAGING, totalDone)
+            CopyDownloadManager.updateTask(applicationContext, id, DownloadStatus.PACKAGING, totalDone, clearTotalBytes = true)
             setForeground(createForeground(id, "正在封装文件"))
             val extension = when (packageType) {
                 DownloadPackage.EPUB -> "epub"
@@ -147,7 +165,7 @@ class CopyDownloadWorker(context: Context, params: WorkerParameters) : Coroutine
                 }
             }
 
-            CopyDownloadManager.updateTask(applicationContext, id, DownloadStatus.VERIFYING, totalDone)
+            CopyDownloadManager.updateTask(applicationContext, id, DownloadStatus.VERIFYING, totalDone, clearTotalBytes = true)
             setForeground(createForeground(id, "正在验证文件"))
             verifyPackage(packageType, tempFile)
             ensureActive()
@@ -162,6 +180,16 @@ class CopyDownloadWorker(context: Context, params: WorkerParameters) : Coroutine
             tempOutput = null
             workDir.deleteRecursively()
             stageRoot.deleteRecursively()
+            setProgress(workDataOf(
+                "task_id" to id,
+                "completed_resources" to resources.length(),
+                "resource_index" to resources.length(),
+                "resource_count" to resources.length(),
+                "current_resource_bytes" to output.length(),
+                "current_resource_total" to output.length(),
+                "bytes" to output.length(),
+                "total" to output.length(),
+            ))
             CopyDownloadManager.updateTask(
                 applicationContext,
                 id,
@@ -274,6 +302,9 @@ class CopyDownloadWorker(context: Context, params: WorkerParameters) : Coroutine
                         if (count == 0) continue
                         output.write(buffer, 0, count)
                         current += count
+                        if (expectedTotal != null && current > expectedTotal) {
+                            throw IOException("Resource exceeded its declared Content-Length.")
+                        }
                         progress(current, expectedTotal)
                     }
                     output.fd.sync()

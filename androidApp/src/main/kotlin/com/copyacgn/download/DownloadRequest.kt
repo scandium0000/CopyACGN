@@ -261,6 +261,7 @@ object CopyDownloadManager {
         totalBytes: Long? = null,
         outputPath: String? = null,
         error: String? = null,
+        clearTotalBytes: Boolean = false,
     ) {
         val repository = AndroidDownloadTaskStore.repository
         val current = repository.observeTasks().first().firstOrNull { it.id == id } ?: request(context, id)?.let { json ->
@@ -284,7 +285,7 @@ object CopyDownloadManager {
         repository.upsert(current.copy(
             status = status,
             progressBytes = progressBytes ?: current.progressBytes,
-            totalBytes = totalBytes ?: current.totalBytes,
+            totalBytes = if (clearTotalBytes) totalBytes else (totalBytes ?: current.totalBytes),
             outputPath = if (status == DownloadStatus.COMPLETED) outputPath else null,
             errorMessage = error,
             updatedAtEpochMs = now,

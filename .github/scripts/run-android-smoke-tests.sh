@@ -33,6 +33,12 @@ finish_attempt_capture() {
         > "$ARTIFACT_DIR/$attempt-android-dropbox.txt" 2>&1 || true
     adb shell dumpsys activity activities \
         > "$ARTIFACT_DIR/$attempt-android-activity-state.txt" 2>&1 || true
+    # Capture the accessibility hierarchy after instrumentation has released UiAutomator.
+    # This is particularly useful when an offline-reader test cannot locate its state marker.
+    timeout 20s adb shell uiautomator dump /sdcard/copyacgn-window.xml \
+        >/dev/null 2>&1 || true
+    adb shell cat /sdcard/copyacgn-window.xml \
+        > "$ARTIFACT_DIR/$attempt-android-window-hierarchy.xml" 2>&1 || true
 
     mkdir -p "$target"
     if [[ -d androidApp/build/reports/androidTests/connected ]]; then

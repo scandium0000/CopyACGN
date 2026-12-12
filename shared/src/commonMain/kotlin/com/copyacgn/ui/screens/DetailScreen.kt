@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -24,7 +26,6 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -47,6 +48,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -120,7 +127,7 @@ fun DetailScreen(
                         }
                     } else if (detail != null) {
                         IconButton(onClick = { selectionMode = true; selectedKeys = emptySet() }, enabled = selectableItems.isNotEmpty()) {
-                            Icon(Icons.Rounded.ArrowDropDown, contentDescription = "选择下载内容")
+                            DownloadGlyph(Modifier.size(30.dp).semantics { contentDescription = "选择下载内容" })
                         }
                     }
                 },
@@ -144,9 +151,9 @@ fun DetailScreen(
                             }
                         },
                         enabled = selectedKeys.isNotEmpty(),
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                        modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp).heightIn(min = 48.dp),
                     ) {
-                        Icon(Icons.Rounded.ArrowDropDown, contentDescription = null)
+                        DownloadGlyph(tint = MaterialTheme.colorScheme.onPrimary)
                         Spacer(Modifier.width(8.dp))
                         Text("下载所选 ${selectedKeys.size} 个${detail.summary.type.downloadUnit()}")
                     }
@@ -186,6 +193,23 @@ fun DetailScreen(
             confirmButton = { TextButton(onClick = { pendingDownloadSelection = null; selectionMode = false; selectedKeys = emptySet(); onRequestDownload(selection) }) { Text("确认下载") } },
             dismissButton = { TextButton(onClick = { pendingDownloadSelection = null }) { Text("再检查一下") } },
         )
+    }
+}
+
+@Composable
+private fun DownloadGlyph(
+    modifier: Modifier = Modifier.size(30.dp),
+    tint: Color = MaterialTheme.colorScheme.onSurface,
+) {
+    Canvas(modifier) {
+        val stroke = size.minDimension * 0.085f
+        val centerX = size.width * 0.5f
+        drawLine(tint, Offset(centerX, size.height * 0.10f), Offset(centerX, size.height * 0.61f), stroke, cap = StrokeCap.Round)
+        drawLine(tint, Offset(size.width * 0.28f, size.height * 0.43f), Offset(centerX, size.height * 0.66f), stroke, cap = StrokeCap.Round)
+        drawLine(tint, Offset(size.width * 0.72f, size.height * 0.43f), Offset(centerX, size.height * 0.66f), stroke, cap = StrokeCap.Round)
+        drawLine(tint, Offset(size.width * 0.18f, size.height * 0.65f), Offset(size.width * 0.18f, size.height * 0.88f), stroke, cap = StrokeCap.Round)
+        drawLine(tint, Offset(size.width * 0.18f, size.height * 0.88f), Offset(size.width * 0.82f, size.height * 0.88f), stroke, cap = StrokeCap.Round)
+        drawLine(tint, Offset(size.width * 0.82f, size.height * 0.88f), Offset(size.width * 0.82f, size.height * 0.65f), stroke, cap = StrokeCap.Round)
     }
 }
 
