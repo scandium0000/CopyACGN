@@ -1,16 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
-name: CopyACGN R10 Offline Reader
+name: CopyACGN R10.2 Offline Reader Fix
 
 on:
   workflow_dispatch:
     inputs:
       zip_path:
-        description: Repository path of the uploaded R10 ZIP
+        description: Repository path of the uploaded R10.2 ZIP
         required: true
-        default: CopyACGN-R10.1-Review-Fixes.zip
+        default: CopyACGN-R10.2-Reader-Fix-Build2.zip
         type: string
       commit_changes:
-        description: Commit and push the verified changes to the selected branch
+        description: Commit and push only after all tests pass
         required: true
         default: true
         type: boolean
@@ -25,7 +25,7 @@ concurrency:
 
 jobs:
   apply-build-test:
-    name: Apply R10, build and Android API 37 tests
+    name: Apply R10.2, build and Android API 37 tests
     runs-on: ubuntu-latest
     timeout-minutes: 120
 
@@ -44,7 +44,7 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Validate and apply uploaded R10 ZIP
+      - name: Validate and apply uploaded R10.2 ZIP
         id: apply
         shell: bash
         env:
@@ -53,7 +53,7 @@ jobs:
           set -euo pipefail
           mkdir -p ci-artifacts
           test -f "$ZIP_PATH" || {
-            echo "::error::R10 ZIP not found at: $ZIP_PATH"
+            echo "::error::R10.2 ZIP not found at: $ZIP_PATH"
             exit 1
           }
           python3 - "$ZIP_PATH" <<'PY'
@@ -67,28 +67,32 @@ jobs:
           with zipfile.ZipFile(path) as archive:
               infos = archive.infolist()
               if not infos or len(infos) > max_entries:
-                  raise SystemExit("R10 ZIP is empty or contains too many entries")
+                  raise SystemExit("R10.2 ZIP is empty or contains too many entries")
               with open("ci-artifacts/r10-source-files.txt", "w", encoding="utf-8") as listing:
                   for info in infos:
                       name = info.filename
-                      normalized = name.replace("\\", "/")
+                      normalized = name.replace(chr(92), "/")
                       parts = normalized.rstrip("/").split("/")
-                      if normalized.startswith("/") or "\\" in name or ":" in parts[0]:
+                      if "\n" in name or "\r" in name:
+                          raise SystemExit("ZIP entry names must not contain line breaks")
+                      if normalized.startswith("/") or chr(92) in name or ":" in parts[0]:
                           raise SystemExit(f"Unsafe absolute ZIP path: {name}")
+                      if parts[0].casefold() == ".git":
+                          raise SystemExit("R10.2 ZIP must not contain Git metadata")
                       if any(part in ("", ".", "..") for part in parts):
                           raise SystemExit(f"Unsafe ZIP path component: {name}")
                       mode = (info.external_attr >> 16) & 0o170000
                       if mode == stat.S_IFLNK:
-                          raise SystemExit(f"Symbolic links are not allowed in R10 ZIP: {name}")
+                          raise SystemExit(f"Symbolic links are not allowed in R10.2 ZIP: {name}")
                       key = normalized.rstrip("/").casefold()
                       if key in seen:
                           raise SystemExit(f"Duplicate ZIP path: {name}")
                       seen.add(key)
                       if info.file_size > max_entry_bytes:
-                          raise SystemExit(f"R10 ZIP entry exceeds 20 MB: {name}")
+                          raise SystemExit(f"R10.2 ZIP entry exceeds 20 MB: {name}")
                       total += info.file_size
                       if total > max_total_bytes:
-                          raise SystemExit("R10 ZIP expanded size exceeds 100 MB")
+                          raise SystemExit("R10.2 ZIP expanded size exceeds 100 MB")
                       if not info.is_dir():
                           listing.write(name + "\n")
           PY
@@ -135,7 +139,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Run existing Android API 37 emulator smoke suite, including R10 archive tests
+      - name: Run existing Android API 37 emulator smoke suite, including detailed R10.2 reader diagnostics
         id: emulator
         if: success()
         uses: reactivecircus/android-emulator-runner@v2
@@ -164,7 +168,7 @@ jobs:
             bash .github/scripts/run-android-smoke-tests.sh \
               2>&1 | tee "$CI_ARTIFACTS/r10-android-api37-emulator.log"
 
-      - name: Commit and push verified R10 changes
+      - name: Commit and push verified R10.2 changes
         id: commit
         if: success() && inputs.commit_changes
         continue-on-error: true
@@ -173,7 +177,6 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          # Stage tracked source changes, then only the exact files supplied by the R10 ZIP.
           git add -u
           if [ -f ci-artifacts/r10-source-files.txt ]; then
             while IFS= read -r path; do
@@ -185,10 +188,10 @@ jobs:
             echo "No staged changes to commit."
             exit 0
           fi
-          git commit -m "Complete R10 offline reader integration"
+          git commit -m "Fix R10.2 offline reader test diagnostics"
           git push origin "HEAD:${GITHUB_REF_NAME}"
 
-      - name: Write R10 execution report
+      - name: Write R10.2 execution report
         if: always()
         shell: bash
         env:
@@ -199,7 +202,7 @@ jobs:
           set -euo pipefail
           mkdir -p ci-artifacts
           {
-            echo "# R10 GitHub Actions execution report"
+            echo "# R10.2 GitHub Actions execution report"
             echo
             echo "- Repository: ${GITHUB_REPOSITORY}"
             echo "- Branch: ${GITHUB_REF_NAME}"
@@ -209,29 +212,30 @@ jobs:
             echo "- API 37 emulator tests: ${EMULATOR_OUTCOME:-not-run}"
             echo "- Commit/push step: ${COMMIT_OUTCOME:-not-run}"
             echo
+            echo "The emulator artifacts include the per-test logcat, XML test report, UI state diagnostics, and OfflineArchiveReader parsing errors."
             if [ "${COMMIT_OUTCOME:-}" = "failure" ]; then
-              echo "The GitHub token or repository policy did not permit the push. The verified changes remain available in the workflow workspace/artifacts; no push success is claimed."
+              echo "The GitHub token or repository policy did not permit the push. Review the artifacts; no push success is claimed."
             fi
             if [ "${BUILD_OUTCOME:-}" != "success" ] || [ "${EMULATOR_OUTCOME:-}" != "success" ]; then
               echo "One or more validation stages did not pass. Review the attached logs; no successful test claim is made."
             fi
-          } > ci-artifacts/R10-ACTIONS-REPORT.md
+          } > ci-artifacts/R10.2-ACTIONS-REPORT.md
 
       - name: Upload Android APK
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: CopyACGN-Android-APK
+          name: CopyACGN-Android-APK-R10.2
           path: androidApp/build/outputs/apk/debug/*.apk
           if-no-files-found: warn
           compression-level: 0
           retention-days: 14
 
-      - name: Upload R10 logs, test reports and other files
+      - name: Upload R10.2 logs, test reports and other files
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: CopyACGN-Other-Files-R10
+          name: CopyACGN-Other-Files-R10.2
           path: |
             ci-artifacts/**
             androidApp/build/reports/**
