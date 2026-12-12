@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-name: CopyACGN R11.3 Apply Base, Repair and Immersive Reader
+name: CopyACGN R11.4 Apply Base, Repair and Immersive Reader
 
 on:
   workflow_dispatch:
@@ -12,7 +12,7 @@ on:
       repair_zip_path:
         description: Repository path of the small R11 repair patch ZIP
         required: true
-        default: CopyACGN-R11-Repair-Patch.zip
+        default: CopyACGN-R11.4-Repair-Patch.zip
         type: string
       commit_changes:
         description: Commit and push source changes only after every validation stage passes
@@ -25,12 +25,12 @@ permissions:
   actions: read
 
 concurrency:
-  group: copyacgn-r11.3-apply-both-${{ github.ref }}
+  group: copyacgn-r11.4-apply-both-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   apply-build-test:
-    name: Apply R11.3, build and Android API 37 tests
+    name: Apply R11.4, build and Android API 37 tests
     runs-on: ubuntu-latest
     timeout-minutes: 150
 
@@ -230,7 +230,7 @@ jobs:
             bash .github/scripts/run-android-smoke-tests.sh \
               2>&1 | tee "$CI_ARTIFACTS/r11.3-android-api37-emulator.log"
 
-      - name: Package exact R11.3 source changes for review
+      - name: Package exact R11.4 source changes for review
         if: always()
         shell: bash
         run: |
@@ -253,7 +253,7 @@ jobs:
             (cd "$stage" && zip -qr "$GITHUB_WORKSPACE/ci-artifacts/CopyACGN-R11-Source-Patch.zip" .)
           fi
 
-      - name: Commit and push verified R11.3 source changes only
+      - name: Commit and push verified R11.4 source changes only
         id: commit
         if: success() && inputs.commit_changes
         continue-on-error: true
@@ -287,10 +287,10 @@ jobs:
             echo "No staged R11 source changes to commit."
             exit 0
           fi
-          git commit -m "Apply R11.3 immersive reader and local data/playback improvements"
+          git commit -m "Apply R11.4 immersive reader and local data/playback improvements"
           git push origin "HEAD:${GITHUB_REF_NAME}"
 
-      - name: Write R11.3 execution report
+      - name: Write R11.4 execution report
         if: always()
         shell: bash
         env:
@@ -301,7 +301,7 @@ jobs:
           set -euo pipefail
           mkdir -p ci-artifacts
           {
-            echo "# CopyACGN R11.3 Actions execution report"
+            echo "# CopyACGN R11.4 Actions execution report"
             echo
             echo "- Repository: ${GITHUB_REPOSITORY}"
             echo "- Branch: ${GITHUB_REF_NAME}"
@@ -311,7 +311,7 @@ jobs:
             echo "- API 37 emulator regression: ${EMULATOR_OUTCOME:-not-run}"
             echo "- Commit/push step: ${COMMIT_OUTCOME:-not-run}"
             echo
-            echo "The uploaded source-patch ZIP contains only source and test files changed by R11.3. CI logs and the two input ZIPs are not staged into git."
+            echo "The uploaded source-patch ZIP contains only source and test files changed by R11.4. CI logs and the two input ZIPs are not staged into git."
             echo "Playback caching is persistent and capped at 1.5 GiB; it stores media ranges/segments requested by the player. It does not silently download an entire remote episode. Full offline downloads continue to require affirmative source permission in the existing download pipeline."
             echo "Manga and light-novel readers expose an immersive mode that hides reader chrome and Android system bars; tapping the reading canvas restores controls, while edge swipes can reveal transient system bars."
             if [ "${COMMIT_OUTCOME:-}" = "failure" ]; then
@@ -320,23 +320,23 @@ jobs:
             if [ "${BUILD_OUTCOME:-}" != "success" ] || [ "${EMULATOR_OUTCOME:-}" != "success" ]; then
               echo "One or more validation stages did not pass. Review the artifacts; no successful R11 test claim is made."
             fi
-          } > ci-artifacts/R11.3-ACTIONS-REPORT.md
+          } > ci-artifacts/R11.4-ACTIONS-REPORT.md
 
-      - name: Upload R11.3 APK
+      - name: Upload R11.4 APK
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: CopyACGN-Android-APK-R11.3
+          name: CopyACGN-Android-APK-R11.4
           path: androidApp/build/outputs/apk/debug/*.apk
           if-no-files-found: warn
           compression-level: 0
           retention-days: 14
 
-      - name: Upload R11.3 source patch, reports and logs
+      - name: Upload R11.4 source patch, reports and logs
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: CopyACGN-R11.3-Reports
+          name: CopyACGN-R11.4-Reports
           path: |
             ci-artifacts/**
             androidApp/build/reports/**
