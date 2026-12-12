@@ -1,0 +1,22 @@
+[package]
+name = "copyacgn-turbo-core"
+version = "0.3.0"
+edition = "2021"
+rust-version = "1.74"
+license = "Apache-2.0"
+description = "Standalone application-layer cache and adaptive network-policy core for CopyACGN Turbo"
+repository = "https://github.com/scandium0000/CopyACGN"
+readme = "README.md"
+
+[lib]
+name = "copyacgn_turbo_core"
+crate-type = ["rlib"]
+
+[features]
+default = []
+
+[dependencies]
+
+[[bench]]
+name = "turbo_bench"
+harness = false
