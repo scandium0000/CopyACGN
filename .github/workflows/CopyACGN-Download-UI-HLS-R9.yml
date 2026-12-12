@@ -7,7 +7,7 @@ on:
       update_archive_path:
         description: Repository-root ZIP containing the R9 patch
         required: true
-        default: copyacgn-download-ui-hls-r9.zip
+        default: CopyACGN-R9-Fixed.zip
         type: string
 
 permissions:
@@ -95,6 +95,9 @@ jobs:
               "DownloadPlanFactory.kt",
               "DownloadPlanFactoryTest.kt",
               "CopyHlsDownloadWorker.kt",
+              "DownloadCenterActivity.kt",
+              "DetailScreen.kt",
+              "DetailActionsTest.kt",
           )
           for item in required:
               if not (dest / item).is_file():
@@ -130,6 +133,11 @@ jobs:
               "detail select-all control": ("shared/src/commonMain/kotlin/com/copyacgn/ui/screens/DetailScreen.kt", "取消全选"),
               "detail fixed batch-download button": ("shared/src/commonMain/kotlin/com/copyacgn/ui/screens/DetailScreen.kt", "下载所选"),
               "blue selection border": ("shared/src/commonMain/kotlin/com/copyacgn/ui/screens/DetailScreen.kt", "BorderStroke(if (selected) 2.dp"),
+              "download entry icon": ("shared/src/commonMain/kotlin/com/copyacgn/ui/screens/DetailScreen.kt", "Icons.Rounded.ArrowDropDown"),
+              "selection close icon": ("shared/src/commonMain/kotlin/com/copyacgn/ui/screens/DetailScreen.kt", "Icons.Rounded.Close"),
+              "content-specific selected count": ("shared/src/commonMain/kotlin/com/copyacgn/ui/screens/DetailScreen.kt", "downloadCounterUnit"),
+              "light-novel volume selection": ("shared/src/commonMain/kotlin/com/copyacgn/ui/screens/DetailScreen.kt", "structure.volumes.map { DownloadSelectionItem"),
+              "selection behavior tests": ("shared/src/commonTest/kotlin/com/copyacgn/ui/screens/DetailActionsTest.kt", "mangaDownloadSelectionTogglesWithoutLosingOtherChapters"),
               "shared batch-plan builder": ("shared/src/commonMain/kotlin/com/copyacgn/App.kt", "private suspend fun buildDownloadPlans("),
               "HLS protocol gate": ("shared/src/commonMain/kotlin/com/copyacgn/App.kt", "source.protocol == PlaybackProtocol.HLS"),
               "HLS plan mapping": ("shared/src/commonMain/kotlin/com/copyacgn/App.kt", "DownloadPlanFactory.animeHls("),
@@ -144,6 +152,9 @@ jobs:
               "shared download concurrency limit": ("androidApp/src/main/kotlin/com/copyacgn/download/CopyDownloadWorker.kt", "internal val DOWNLOAD_SEMAPHORE = Semaphore(2)"),
               "download-center HLS progress display": ("androidApp/src/main/kotlin/com/copyacgn/download/DownloadCenterActivity.kt", "HLS 下载与 MP4 封装"),
               "download-center refresh polling": ("androidApp/src/main/kotlin/com/copyacgn/download/DownloadCenterActivity.kt", "delay(1_200L)"),
+              "download-center lifecycle-bound polling loop": ("androidApp/src/main/kotlin/com/copyacgn/download/DownloadCenterActivity.kt", "while (isActive)"),
+              "download-center serialized refresh": ("androidApp/src/main/kotlin/com/copyacgn/download/DownloadCenterActivity.kt", "refreshMutex.withLock"),
+              "download-center cooperative cancellation": ("androidApp/src/main/kotlin/com/copyacgn/download/DownloadCenterActivity.kt", "catch (cancelled: CancellationException)"),
               "Media3 Transformer catalog alias": ("gradle/libs.versions.toml", 'media3-transformer = { module = "androidx.media3:media3-transformer", version.ref = "media3" }'),
               "Media3 Effect catalog alias": ("gradle/libs.versions.toml", 'media3-effect = { module = "androidx.media3:media3-effect", version.ref = "media3" }'),
               "Media3 Transformer dependency": ("androidApp/build.gradle.kts", "implementation(libs.media3.transformer)"),
@@ -268,6 +279,7 @@ jobs:
             shared/src/commonMain/kotlin/com/copyacgn/domain/model/DownloadPlan.kt \
             shared/src/commonMain/kotlin/com/copyacgn/domain/model/DownloadPlanFactory.kt \
             shared/src/commonMain/kotlin/com/copyacgn/ui/screens/DetailScreen.kt \
+            shared/src/commonTest/kotlin/com/copyacgn/ui/screens/DetailActionsTest.kt \
             shared/src/commonMain/kotlin/com/copyacgn/App.kt \
             shared/src/commonTest/kotlin/com/copyacgn/domain/model/DownloadPlanFactoryTest.kt \
             androidApp/src/main/kotlin/com/copyacgn/download/DownloadRequest.kt \
