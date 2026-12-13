@@ -72,6 +72,103 @@ class BuiltInProviderAnimeSourceTest {
     }
 
     @Test
+    fun successfulEmptyAnimeSearchFallsBackToBoundedLocalFuzzyCatalogMatch() = runTest {
+        val requestedPaths = mutableListOf<String>()
+        val yinghuaClient = HttpClient(MockEngine { request ->
+            val path = request.url.encodedPath.trimEnd('/').ifEmpty { "/" }
+            requestedPaths += path
+            val body = when (path) {
+                "/u" -> "<html><body><div class=search-null>很抱歉，未找到您搜索的内容</div></body></html>"
+                "/" -> """<!doctype html><html><body>
+                    <article class="u-movie"><a href="/p/12345/" title="海贼王"><h2>海贼王</h2></a></article>
+                    <article class="u-movie"><a href="/p/54321/" title="天气之子"><h2>天气之子</h2></a></article>
+                </body></html>"""
+                else -> error("Unexpected Sakura request: ${request.url.encodedPath}")
+            }
+            respond(body, headers = headersOf(HttpHeaders.ContentType, "text/html; charset=utf-8"))
+        })
+        val copyProvider = CopyMangaProvider(
+            HttpClient(MockEngine { error("Anime local fallback must not call CopyManga.") }),
+        ) { 1_000L }
+        val yinghuaProvider = YinghuaProvider(yinghuaClient) { 1_000L }
+        val builtInProvider = BuiltInProvider(
+            copyProvider = copyProvider,
+            animeProvider = yinghuaProvider,
+            additionalAnimeProviders = emptyMap(),
+        )
+
+        try {
+            val result = builtInProvider.search("海贼玉", PageRequest(limit = 20, type = ContentType.ANIME))
+
+            assertEquals(listOf("/u", "/"), requestedPaths)
+            assertEquals(listOf("yinghua:anime:12345"), result.items.map { it.id.value })
+            assertEquals(null, result.nextCursor, "Local fallback must not fabricate an upstream paging cursor.")
+        } finally {
+            builtInProvider.close()
+        }
+    }
+
+    @Test
+    fun localFuzzyMatchesAreMergedWithRemoteAnimeResults() = runTest {
+        val requestedPaths = mutableListOf<String>()
+        val catalogHtml = """<!doctype html><html><body>
+            <article class="u-movie"><a href="/p/12345/" title="海贼王"><h2>海贼王</h2></a></article>
+            <article class="u-movie"><a href="/p/54321/" title="天气之子"><h2>天气之子</h2></a></article>
+        </body></html>"""
+        val searchHtml = """<!doctype html><html><body>
+            <article class="u-movie"><a href="/p/99999/" title="海贼玉"><h2>海贼玉</h2></a></article>
+        </body></html>"""
+        val yinghuaClient = HttpClient(MockEngine { request ->
+            val path = request.url.encodedPath.trimEnd('/').ifEmpty { "/" }
+            requestedPaths += path
+            val body = when (path) {
+                "/u" -> searchHtml
+                "/" -> catalogHtml
+                else -> error("Unexpected Sakura request: ${request.url.encodedPath}")
+            }
+            respond(body, headers = headersOf(HttpHeaders.ContentType, "text/html; charset=utf-8"))
+        })
+        val builtInProvider = BuiltInProvider(
+            copyProvider = CopyMangaProvider(HttpClient(MockEngine { error("No manga request expected.") })) { 1_000L },
+            animeProvider = YinghuaProvider(yinghuaClient) { 1_000L },
+            additionalAnimeProviders = emptyMap(),
+        )
+
+        try {
+            val result = builtInProvider.search("海贼王", PageRequest(limit = 20, type = ContentType.ANIME))
+
+            assertEquals(listOf("/u", "/"), requestedPaths)
+            assertEquals(
+                listOf("yinghua:anime:99999", "yinghua:anime:12345"),
+                result.items.map { it.id.value },
+            )
+            assertEquals(null, result.nextCursor)
+        } finally {
+            builtInProvider.close()
+        }
+    }
+
+    @Test
+    fun realAnimeSearchNetworkFailureIsNotConvertedToAnEmptyResult() = runTest {
+        val builtInProvider = BuiltInProvider(
+            copyProvider = CopyMangaProvider(HttpClient(MockEngine { error("No manga request expected.") })) { 1_000L },
+            animeProvider = YinghuaProvider(
+                HttpClient(MockEngine { error("Simulated anime search network failure.") }),
+            ) { 1_000L },
+            additionalAnimeProviders = emptyMap(),
+        )
+
+        try {
+            val failure = assertFailsWith<ProviderException> {
+                builtInProvider.search("不存在的作品", PageRequest(limit = 20, type = ContentType.ANIME))
+            }
+            assertEquals(ProviderException.Reason.UNAVAILABLE, failure.reason)
+        } finally {
+            builtInProvider.close()
+        }
+    }
+
+    @Test
     fun mirrorSelectionsFlowThroughBuiltInProviderToActualRequestHosts() = runTest {
         val requestedHosts = mutableListOf<String>()
         val copyClient = HttpClient(MockEngine { request ->

@@ -3,6 +3,7 @@ package com.copyacgn.data.provider
 import com.copyacgn.data.provider.anime.AnimeSourceCatalog
 import com.copyacgn.data.provider.anime.AnimeSourceOption
 import com.copyacgn.data.provider.anime.AnimeSourceSettingsStore
+import com.copyacgn.data.provider.anime.AnimeLocalSearch
 import com.copyacgn.data.provider.age.AgeProvider
 import com.copyacgn.data.provider.bangumi.BangumiProvider
 import com.copyacgn.data.provider.copymanga.CopyMangaMirrorSettingsStore
@@ -38,6 +39,11 @@ import com.copyacgn.domain.provider.WorkDetailProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 interface BuiltInBranchProvider : CatalogProvider, SearchProvider
 
@@ -91,6 +97,9 @@ class BuiltInProvider(
     val availableAnimeSources: List<AnimeSourceOption>
         get() = AnimeSourceCatalog.availableSources(animeSourceSettings.availableSourceIds)
 
+    private val localAnimeCatalogCache = mutableMapOf<String, AnimeCatalogSnapshot>()
+    private val localAnimeCatalogMutex = Mutex()
+
     init {
         copyProvider.bindMirrorSelection { mirrorSettings.state.value }
     }
@@ -115,8 +124,27 @@ class BuiltInProvider(
         supportedTypes = ContentType.entries.toSet(),
     )
 
-    override suspend fun catalog(request: PageRequest): Page<WorkSummary> = route(request) { provider, branchRequest ->
-        provider.catalog(branchRequest)
+    override suspend fun catalog(request: PageRequest): Page<WorkSummary> {
+        val page = route(request) { provider, branchRequest -> provider.catalog(branchRequest) }
+        if (request.type == ContentType.ANIME && page.items.isNotEmpty()) {
+            rememberLocalAnimeCatalogPage(animeSourceSettings.state.value.sourceId, page.items)
+        }
+        return page
+    }
+
+    private suspend fun rememberLocalAnimeCatalogPage(sourceId: String, items: List<WorkSummary>) {
+        localAnimeCatalogMutex.withLock {
+            val now = TimeSource.Monotonic.markNow()
+            val cached = localAnimeCatalogCache[sourceId]?.takeIf {
+                it.createdAt.elapsedNow() < LOCAL_CATALOG_CACHE_TTL
+            }
+            val combined = (cached?.items.orEmpty() + items)
+                .filter { it.type == ContentType.ANIME }
+                .distinctBy { it.id }
+            if (combined.isNotEmpty()) {
+                localAnimeCatalogCache[sourceId] = AnimeCatalogSnapshot(combined, now)
+            }
+        }
     }
 
     override suspend fun filterOptions(contentType: ContentType): ProviderFilterOptions = when (contentType) {
@@ -132,8 +160,69 @@ class BuiltInProvider(
     override suspend fun search(query: String, request: PageRequest): Page<WorkSummary> {
         val keyword = query.trim()
         if (keyword.isEmpty()) return Page(emptyList())
-        return route(request) { provider, branchRequest -> provider.search(keyword, branchRequest) }
+
+        val remotePage = route(request) { provider, branchRequest -> provider.search(keyword, branchRequest) }
+        // Local fuzzy matching is deliberately anime-only and only runs after a
+        // successful first-page search with no active filters. It must never turn
+        // a real upstream failure into a successful empty response or bypass filters.
+        if (request.type != ContentType.ANIME || request.cursor != null ||
+            remotePage.nextCursor != null || !request.filters.isEmpty()
+        ) return remotePage
+
+        val sourceId = animeSourceSettings.state.value.sourceId
+        val source = activeAnimeProvider(sourceId)
+        val localCandidates = try {
+            loadLocalAnimeCatalog(sourceId, source)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            // A successful server search remains successful even if the optional
+            // catalogue scan fails. Never replace either its hits or its empty
+            // result with a misleading "source unavailable" state.
+            emptyList()
+        }
+        val fuzzyMatches = AnimeLocalSearch.match(keyword, localCandidates, request.limit)
+        val merged = (remotePage.items + fuzzyMatches).distinctBy { it.id }.take(request.limit)
+        return Page(merged, nextCursor = null)
     }
+
+    private suspend fun loadLocalAnimeCatalog(
+        sourceId: String,
+        provider: BuiltInAnimeProvider,
+    ): List<WorkSummary> {
+        val cached = localAnimeCatalogMutex.withLock {
+            localAnimeCatalogCache[sourceId]?.takeIf {
+                it.createdAt.elapsedNow() < LOCAL_CATALOG_CACHE_TTL
+            }
+        }
+        if (cached != null) return cached.items
+
+        val collected = mutableListOf<WorkSummary>()
+        var cursor: String? = null
+        for (pageIndex in 0 until LOCAL_CATALOG_SCAN_PAGES) {
+            val page = provider.catalog(
+                PageRequest(
+                    limit = LOCAL_CATALOG_PAGE_SIZE,
+                    cursor = cursor,
+                    type = ContentType.ANIME,
+                ),
+            )
+            collected += page.items.filter { it.type == ContentType.ANIME }
+            cursor = page.nextCursor ?: break
+        }
+        return localAnimeCatalogMutex.withLock {
+            val current = localAnimeCatalogCache[sourceId]?.takeIf {
+                it.createdAt.elapsedNow() < LOCAL_CATALOG_CACHE_TTL
+            }
+            val snapshot = (current?.items.orEmpty() + collected)
+                .filter { it.type == ContentType.ANIME }
+                .distinctBy { it.id }
+            localAnimeCatalogCache[sourceId] = AnimeCatalogSnapshot(snapshot, TimeSource.Monotonic.markNow())
+            snapshot
+        }
+    }
+
+    private data class AnimeCatalogSnapshot(val items: List<WorkSummary>, val createdAt: TimeMark)
 
     override suspend fun workDetail(contentId: ContentId): WorkDetail = when {
         contentId.value.startsWith("copymanga:") -> copyProvider.workDetail(contentId)
@@ -178,6 +267,7 @@ class BuiltInProvider(
     }
 
     fun close() {
+        localAnimeCatalogCache.clear()
         copyProvider.close()
         registeredAnimeProviders.values.distinct()
             .filter { it !== bangumiBranchProvider }
@@ -408,6 +498,9 @@ class BuiltInProvider(
 
     companion object {
         val PROVIDER_ID = ProviderId("builtin")
+        private const val LOCAL_CATALOG_PAGE_SIZE = 80
+        private const val LOCAL_CATALOG_SCAN_PAGES = 2
+        private val LOCAL_CATALOG_CACHE_TTL = 10.minutes
     }
 }
 

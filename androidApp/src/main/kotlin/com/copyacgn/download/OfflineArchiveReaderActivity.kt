@@ -21,10 +21,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.core.content.FileProvider
+import com.copyacgn.applyReaderImmersiveSystemUi
+import com.copyacgn.ui.reader.LocalReaderImmersiveSystemUi
 import androidx.lifecycle.lifecycleScope
 import com.copyacgn.domain.model.ChapterId
 import com.copyacgn.domain.model.ContentId
 import com.copyacgn.domain.model.ContentType
+import com.copyacgn.domain.model.DownloadStatus
 import com.copyacgn.domain.model.MangaChapterContent
 import com.copyacgn.domain.model.MangaPage
 import com.copyacgn.domain.model.NovelContentBlock
@@ -32,6 +35,9 @@ import com.copyacgn.domain.model.NovelVolumeContent
 import com.copyacgn.domain.model.ProviderId
 import com.copyacgn.domain.model.VolumeId
 import com.copyacgn.domain.repository.ProgressRepository
+import com.copyacgn.download.AndroidDownloadTaskStore
+import com.copyacgn.data.AndroidUserDataStore
+import kotlinx.coroutines.flow.first
 import com.copyacgn.domain.repository.ReaderPreferencesRepository
 import com.copyacgn.domain.repository.ReadingContentRepository
 import com.copyacgn.ui.reader.LocalGlobalTraditionalToSimplified
@@ -89,6 +95,11 @@ class OfflineArchiveReaderActivity : ComponentActivity() {
         val rawPath = intent.getStringExtra(EXTRA_FILE_PATH)
         preferencesRepository = com.copyacgn.data.repository.SettingsReaderPreferencesRepository(Settings())
         setContent {
+            androidx.compose.runtime.CompositionLocalProvider(
+                LocalReaderImmersiveSystemUi provides { immersive ->
+                    this@OfflineArchiveReaderActivity.applyReaderImmersiveSystemUi(immersive)
+                },
+            ) {
             val preferences by preferencesRepository.preferences.collectAsState()
             CopyAcgnTheme {
                 androidx.compose.runtime.CompositionLocalProvider(
@@ -154,6 +165,7 @@ class OfflineArchiveReaderActivity : ComponentActivity() {
                     }
                 }
             }
+            }
         }
         lifecycleScope.launch {
             try {
@@ -169,12 +181,20 @@ class OfflineArchiveReaderActivity : ComponentActivity() {
                 workTitle = parsed.title
                 contentType = parsed.type
                 sectionId = parsed.sectionId
-                val repository = OfflineContentRepository(parsed.manga, parsed.novel)
                 val fingerprint = parsed.fingerprint
-                val contentId = ContentId("offline:$fingerprint")
-                val progress = com.copyacgn.data.repository.SettingsProgressRepository(
-                    Settings(), "copyacgn.offline.progress.entries.v1",
+                val archivePath = archive.canonicalPath
+                val linkedTask = AndroidDownloadTaskStore.repository.observeTasks().first().firstOrNull { task ->
+                    task.status == DownloadStatus.COMPLETED && !task.itemId.isNullOrBlank() &&
+                        task.outputPath?.let { path -> runCatching { File(path).canonicalPath == archivePath }.getOrDefault(false) } == true
+                }
+                val contentId = ContentId(linkedTask?.contentId?.takeIf(String::isNotBlank) ?: "offline:$fingerprint")
+                val resolvedSectionId = linkedTask?.itemId ?: parsed.sectionId
+                sectionId = resolvedSectionId
+                val repository = OfflineContentRepository(
+                    parsed.manga?.copy(chapterId = ChapterId(resolvedSectionId)),
+                    parsed.novel?.copy(volumeId = VolumeId(resolvedSectionId)),
                 )
+                val progress = AndroidUserDataStore.get(this@OfflineArchiveReaderActivity).progressRepository
                 controller = ReaderController(
                     parentScope = appReaderScope,
                     providerId = ProviderId("copyacgn-offline"),

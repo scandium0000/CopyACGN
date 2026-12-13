@@ -3,6 +3,9 @@
 package com.copyacgn.media.local
 
 import android.content.Context
+import android.content.ContentValues
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -50,6 +53,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,6 +79,18 @@ import kotlinx.coroutines.isActive
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
+import com.copyacgn.data.AndroidUserDataStore
+import com.copyacgn.download.AndroidDownloadTaskStore
+import com.copyacgn.domain.model.ContentId
+import com.copyacgn.domain.model.EpisodeId
+import com.copyacgn.domain.model.ProgressPayload
+import com.copyacgn.domain.model.ReadingProgress
+import com.copyacgn.domain.model.SeasonId
+import com.copyacgn.domain.model.DownloadStatus
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import java.io.File
 
 class LocalVideoLibraryActivity : ComponentActivity() {
     companion object {
@@ -98,9 +114,15 @@ class LocalVideoLibraryActivity : ComponentActivity() {
                 null
             }
         }
+        val selectedDownloadPath = intent.getStringExtra(EXTRA_DOWNLOAD_FILE)
         setContent {
             MaterialTheme {
-                LocalVideoLibraryApp(activity = this, onClose = { finish() }, initialUri = initialUri)
+                LocalVideoLibraryApp(
+                    activity = this,
+                    onClose = { finish() },
+                    initialUri = initialUri,
+                    initialDownloadPath = selectedDownloadPath,
+                )
             }
         }
     }
@@ -112,12 +134,39 @@ private fun LocalVideoLibraryApp(
     activity: ComponentActivity,
     onClose: () -> Unit,
     initialUri: String? = null,
+    initialDownloadPath: String? = null,
 ) {
     val store = remember(activity) { LocalVideoStore(activity) }
     var entries by remember { mutableStateOf(store.entries()) }
     var selected by remember { mutableStateOf<LocalVideoEntry?>(initialUri?.let { uri -> entries.firstOrNull { it.uri == uri } }) }
     var message by remember { mutableStateOf<String?>(null) }
     var pendingRemoval by remember { mutableStateOf<LocalVideoEntry?>(null) }
+
+    LaunchedEffect(initialUri, initialDownloadPath) {
+        if (initialUri != null && !initialDownloadPath.isNullOrBlank()) {
+            val linkedTask = withContext(Dispatchers.IO) {
+                val canonicalPath = runCatching { File(initialDownloadPath).canonicalPath }.getOrNull()
+                if (canonicalPath == null) null else AndroidDownloadTaskStore.repository.observeTasks().first().firstOrNull { task ->
+                    task.status == DownloadStatus.COMPLETED &&
+                        task.outputPath?.let { path -> runCatching { File(path).canonicalPath == canonicalPath }.getOrDefault(false) } == true
+                }
+            }
+            if (linkedTask != null && !linkedTask.itemId.isNullOrBlank() && !linkedTask.groupId.isNullOrBlank()) {
+                val file = File(initialDownloadPath)
+                withContext(Dispatchers.IO) {
+                    store.addOrUpdate(
+                        initialUri, file.name, "video/mp4", file.length(),
+                        contentId = linkedTask.contentId,
+                        itemId = linkedTask.itemId,
+                        groupId = linkedTask.groupId,
+                    )
+                }
+                val refreshed = withContext(Dispatchers.IO) { store.entries() }
+                entries = refreshed
+                selected = refreshed.firstOrNull { it.uri == initialUri }
+            }
+        }
+    }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) {
@@ -323,6 +372,31 @@ private fun LocalVideoPlayerScreen(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val latestEntry by rememberUpdatedState(entry)
+    fun persistProgress(positionMs: Long, durationMs: Long?, completed: Boolean = false) {
+        store.updateProgress(entry.uri, positionMs, durationMs, completed)
+        val contentId = latestEntry.contentId
+        val itemId = latestEntry.itemId
+        val groupId = latestEntry.groupId
+        if (!contentId.isNullOrBlank() && !itemId.isNullOrBlank() && !groupId.isNullOrBlank()) {
+            val duration = durationMs?.takeIf { it > 0L }
+            val rawPosition = if (completed) duration ?: positionMs else positionMs
+            val position = duration?.let { rawPosition.coerceIn(0L, it) } ?: rawPosition.coerceAtLeast(0L)
+            AndroidUserDataStore.get(context).saveProgressFromPlayer(
+                ReadingProgress(
+                    contentId = ContentId(contentId),
+                    updatedAtEpochMs = System.currentTimeMillis().coerceAtLeast(0L),
+                    payload = ProgressPayload.Anime(
+                        seasonId = SeasonId(groupId),
+                        episodeId = EpisodeId(itemId),
+                        positionMs = position,
+                        durationMs = duration,
+                        completed = completed,
+                    ),
+                ),
+            )
+        }
+    }
     var playbackError by remember(entry.uri) { mutableStateOf<String?>(null) }
     val player = remember(entry.uri) {
         ExoPlayer.Builder(context).build().apply {
@@ -343,7 +417,7 @@ private fun LocalVideoPlayerScreen(
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED) {
                     val duration = player.duration.takeIf { it != C.TIME_UNSET && it > 0L }
-                    store.updateProgress(entry.uri, 0L, duration, completed = true)
+                    persistProgress(0L, duration, completed = true)
                 }
             }
         }
@@ -351,9 +425,9 @@ private fun LocalVideoPlayerScreen(
         onDispose {
             val duration = player.duration.takeIf { it != C.TIME_UNSET && it > 0L }
             if (player.playbackState == Player.STATE_ENDED) {
-                store.updateProgress(entry.uri, 0L, duration, completed = true)
+                persistProgress(0L, duration, completed = true)
             } else {
-                store.updateProgress(entry.uri, player.currentPosition.coerceAtLeast(0L), duration)
+                persistProgress(player.currentPosition.coerceAtLeast(0L), duration)
             }
             player.removeListener(listener)
             player.release()
@@ -366,7 +440,7 @@ private fun LocalVideoPlayerScreen(
                 Lifecycle.Event.ON_PAUSE -> {
                     resumeAfterLifecyclePause.value = player.playWhenReady && player.playbackState != Player.STATE_ENDED
                     val duration = player.duration.takeIf { it != C.TIME_UNSET && it > 0L }
-                    store.updateProgress(entry.uri, player.currentPosition.coerceAtLeast(0L), duration)
+                    persistProgress(player.currentPosition.coerceAtLeast(0L), duration)
                     player.pause()
                 }
                 Lifecycle.Event.ON_RESUME -> {
@@ -383,9 +457,9 @@ private fun LocalVideoPlayerScreen(
         while (isActive) {
             val duration = player.duration.takeIf { it != C.TIME_UNSET && it > 0L }
             if (player.playbackState == Player.STATE_ENDED) {
-                store.updateProgress(entry.uri, 0L, duration, completed = true)
+                persistProgress(0L, duration, completed = true)
             } else {
-                store.updateProgress(entry.uri, player.currentPosition.coerceAtLeast(0L), duration)
+                persistProgress(player.currentPosition.coerceAtLeast(0L), duration)
             }
             delay(3_000L)
         }
@@ -468,10 +542,14 @@ private data class LocalVideoEntry(
     val positionMs: Long = 0L,
     val durationMs: Long? = null,
     val completed: Boolean = false,
+    val contentId: String? = null,
+    val itemId: String? = null,
+    val groupId: String? = null,
 )
 
 private class LocalVideoStore(context: Context) {
     private val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+    private val database = LocalVideoDatabase(context.applicationContext, preferences)
     private val lock = Any()
 
     fun entries(): List<LocalVideoEntry> = synchronized(lock) {
@@ -481,13 +559,29 @@ private class LocalVideoStore(context: Context) {
         )
     }
 
-    fun addOrUpdate(uri: String, displayName: String, mimeType: String, sizeBytes: Long?) = synchronized(lock) {
+    fun addOrUpdate(
+        uri: String,
+        displayName: String,
+        mimeType: String,
+        sizeBytes: Long?,
+        contentId: String? = null,
+        itemId: String? = null,
+        groupId: String? = null,
+    ) = synchronized(lock) {
         val current = readLocked().associateBy { it.uri }
         val existing = current[uri]
         val updated = if (existing == null) {
-            LocalVideoEntry(uri, displayName, mimeType, sizeBytes, System.currentTimeMillis())
+            LocalVideoEntry(
+                uri, displayName, mimeType, sizeBytes, System.currentTimeMillis(),
+                contentId = contentId, itemId = itemId, groupId = groupId,
+            )
         } else {
-            existing.copy(displayName = displayName, mimeType = mimeType, sizeBytes = sizeBytes)
+            existing.copy(
+                displayName = displayName, mimeType = mimeType, sizeBytes = sizeBytes,
+                contentId = contentId ?: existing.contentId,
+                itemId = itemId ?: existing.itemId,
+                groupId = groupId ?: existing.groupId,
+            )
         }
         writeLocked(current.values.filterNot { it.uri == uri } + updated)
     }
@@ -510,65 +604,120 @@ private class LocalVideoStore(context: Context) {
         writeLocked(readLocked().filterNot { it.uri == uri })
     }
 
-    private fun readLocked(): List<LocalVideoEntry> {
-        val raw = preferences.getString(STORAGE_KEY, null) ?: return emptyList()
-        if (raw.isBlank()) return emptyList()
-        return try {
-            val array = JSONArray(raw)
-            buildList {
-                for (index in 0 until array.length()) {
-                    val item = array.optJSONObject(index) ?: continue
-                    val uri = item.optString("uri").takeIf { it.isNotBlank() } ?: continue
-                    val name = item.optString("displayName").takeIf { it.isNotBlank() } ?: "视频文件"
-                    val mime = item.optString("mimeType").takeIf { it.isNotBlank() } ?: "video/*"
-                    val size = item.optLong("sizeBytes", -1L).takeIf { it >= 0L }
-                    val duration = item.optLong("durationMs", -1L).takeIf { it > 0L }
-                    add(
-                        LocalVideoEntry(
-                            uri = uri,
-                            displayName = name,
-                            mimeType = mime,
-                            sizeBytes = size,
-                            addedAtEpochMs = item.optLong("addedAtEpochMs", 0L).coerceAtLeast(0L),
-                            lastPlayedAtEpochMs = item.optLong("lastPlayedAtEpochMs", 0L).coerceAtLeast(0L),
-                            positionMs = item.optLong("positionMs", 0L).coerceAtLeast(0L),
-                            durationMs = duration,
-                            completed = item.optBoolean("completed", false),
-                        ),
-                    )
-                }
-            }.distinctBy { it.uri }
-        } catch (_: Exception) {
-            val backupKey = "$STORAGE_KEY.corrupt-backup"
-            if (preferences.getString(backupKey, null) == null) {
-                preferences.edit().putString(backupKey, raw).apply()
-            }
-            emptyList()
-        }
-    }
+    private fun readLocked(): List<LocalVideoEntry> = database.readRows().mapNotNull { raw ->
+        runCatching {
+            val item = JSONObject(raw)
+            val uri = item.optString("uri").takeIf { it.isNotBlank() } ?: return@runCatching null
+            val name = item.optString("displayName").takeIf { it.isNotBlank() } ?: "视频文件"
+            val mime = item.optString("mimeType").takeIf { it.isNotBlank() } ?: "video/*"
+            val size = item.optLong("sizeBytes", -1L).takeIf { it >= 0L }
+            val duration = item.optLong("durationMs", -1L).takeIf { it > 0L }
+            LocalVideoEntry(
+                uri = uri,
+                displayName = name,
+                mimeType = mime,
+                sizeBytes = size,
+                addedAtEpochMs = item.optLong("addedAtEpochMs", 0L).coerceAtLeast(0L),
+                lastPlayedAtEpochMs = item.optLong("lastPlayedAtEpochMs", 0L).coerceAtLeast(0L),
+                positionMs = item.optLong("positionMs", 0L).coerceAtLeast(0L),
+                durationMs = duration,
+                completed = item.optBoolean("completed", false),
+                contentId = item.optString("contentId").takeIf { it.isNotBlank() && it != "null" },
+                itemId = item.optString("itemId").takeIf { it.isNotBlank() && it != "null" },
+                groupId = item.optString("groupId").takeIf { it.isNotBlank() && it != "null" },
+            )
+        }.getOrNull()
+    }.distinctBy { it.uri }
 
     private fun writeLocked(entries: List<LocalVideoEntry>) {
-        val array = JSONArray()
-        entries.forEach { entry ->
-            array.put(
-                JSONObject()
-                    .put("uri", entry.uri)
-                    .put("displayName", entry.displayName)
-                    .put("mimeType", entry.mimeType)
-                    .put("sizeBytes", entry.sizeBytes ?: JSONObject.NULL)
-                    .put("addedAtEpochMs", entry.addedAtEpochMs)
-                    .put("lastPlayedAtEpochMs", entry.lastPlayedAtEpochMs)
-                    .put("positionMs", entry.positionMs)
-                    .put("durationMs", entry.durationMs ?: JSONObject.NULL)
-                    .put("completed", entry.completed),
-            )
-        }
-        preferences.edit().putString(STORAGE_KEY, array.toString()).apply()
+        database.replaceRows(entries.map { entry ->
+            JSONObject()
+                .put("uri", entry.uri)
+                .put("displayName", entry.displayName)
+                .put("mimeType", entry.mimeType)
+                .put("sizeBytes", entry.sizeBytes ?: JSONObject.NULL)
+                .put("addedAtEpochMs", entry.addedAtEpochMs)
+                .put("lastPlayedAtEpochMs", entry.lastPlayedAtEpochMs)
+                .put("positionMs", entry.positionMs)
+                .put("durationMs", entry.durationMs ?: JSONObject.NULL)
+                .put("completed", entry.completed)
+                .put("contentId", entry.contentId ?: JSONObject.NULL)
+                .put("itemId", entry.itemId ?: JSONObject.NULL)
+                .put("groupId", entry.groupId ?: JSONObject.NULL)
+                .toString()
+        })
     }
 
     private companion object {
         const val PREFERENCES_NAME = "copyacgn.local.video.library"
         const val STORAGE_KEY = "entries.v1"
+    }
+}
+
+private class LocalVideoDatabase(
+    context: Context,
+    private val legacyPreferences: android.content.SharedPreferences,
+) : SQLiteOpenHelper(context, "copyacgn-local-video.db", null, 1) {
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE local_videos (uri TEXT PRIMARY KEY NOT NULL, payload TEXT NOT NULL)")
+        db.execSQL("CREATE TABLE metadata (name TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)")
+    }
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+
+    init { migrateLegacy() }
+
+    fun readRows(): List<String> {
+        val rows = mutableListOf<String>()
+        readableDatabase.query("local_videos", arrayOf("payload"), null, null, null, null, null).use { cursor ->
+            while (cursor.moveToNext()) rows += cursor.getString(0)
+        }
+        return rows
+    }
+
+    fun replaceRows(rows: List<String>) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete("local_videos", null, null)
+            rows.forEach { raw ->
+                val json = JSONObject(raw)
+                val uri = json.optString("uri")
+                if (uri.isNotBlank()) {
+                    db.insertWithOnConflict("local_videos", null,
+                        ContentValues().apply { put("uri", uri); put("payload", raw) }, SQLiteDatabase.CONFLICT_REPLACE)
+                }
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+
+    private fun migrateLegacy() {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val migrated = db.query("metadata", arrayOf("value"), "name = ?", arrayOf("legacy-local-video-v1"), null, null, null).use { it.moveToFirst() }
+            if (!migrated) {
+                val raw = legacyPreferences.getString("entries.v1", null)
+                if (!raw.isNullOrBlank()) {
+                    try {
+                        val array = JSONArray(raw)
+                        val values = (0 until array.length()).mapNotNull { index -> array.optJSONObject(index)?.toString() }
+                        values.forEach { payload ->
+                            val uri = JSONObject(payload).optString("uri")
+                            if (uri.isNotBlank()) db.insertWithOnConflict("local_videos", null,
+                                ContentValues().apply { put("uri", uri); put("payload", payload) }, SQLiteDatabase.CONFLICT_REPLACE)
+                        }
+                    } catch (_: Exception) {
+                        if (legacyPreferences.getString("entries.v1.corrupt-backup", null) == null) {
+                            legacyPreferences.edit().putString("entries.v1.corrupt-backup", raw).apply()
+                        }
+                    }
+                }
+                db.insertWithOnConflict("metadata", null,
+                    ContentValues().apply { put("name", "legacy-local-video-v1"); put("value", "done") }, SQLiteDatabase.CONFLICT_REPLACE)
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
     }
 }
 

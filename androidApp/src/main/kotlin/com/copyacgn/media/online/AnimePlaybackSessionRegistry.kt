@@ -2,6 +2,11 @@
 package com.copyacgn.media.online
 
 import com.copyacgn.domain.playback.AnimePlaybackAttempt
+import com.copyacgn.domain.model.ContentId
+import com.copyacgn.domain.model.ContentStructure
+import com.copyacgn.domain.model.PlaybackRequest
+import com.copyacgn.domain.model.PlaybackSource
+import com.copyacgn.domain.playback.AnimePlaybackTarget
 import com.copyacgn.domain.playback.AnimePlaybackCoordinator
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -12,6 +17,11 @@ internal data class AnimePlaybackSession(
     val initialAttempt: AnimePlaybackAttempt,
     val title: String,
     val progressKey: String,
+    val contentId: ContentId,
+    val animeStructure: ContentStructure.Anime,
+    val episodeTargets: List<AnimePlaybackTarget>,
+    val initialTargetIndex: Int,
+    val resolver: suspend (PlaybackRequest) -> PlaybackSource,
 )
 
 internal object AnimePlaybackSessionRegistry {

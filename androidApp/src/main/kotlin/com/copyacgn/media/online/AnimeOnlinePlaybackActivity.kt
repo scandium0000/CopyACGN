@@ -31,6 +31,14 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import com.copyacgn.data.AndroidUserDataStore
+import com.copyacgn.domain.model.ContentId
+import com.copyacgn.domain.model.ReadingProgress
+import com.copyacgn.domain.model.ProgressPayload
+import com.copyacgn.domain.playback.AnimePlaybackPlanner
+import com.copyacgn.domain.playback.AnimePlaybackTarget
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -53,6 +61,13 @@ class AnimeOnlinePlaybackActivity : Activity() {
     private var playerView: PlayerView? = null
     private var topBar: View? = null
     private var speedButton: TextView? = null
+    private var episodeTitleView: TextView? = null
+    private var previousEpisodeButton: TextView? = null
+    private var nextEpisodeButton: TextView? = null
+    private var playbackSession: AnimePlaybackSession? = null
+    private var currentEpisodeIndex: Int = 0
+    private var currentAttempt: AnimePlaybackAttempt? = null
+    private var switchingEpisode = false
     private var progressKey: String = ""
     private var baselineResumePositionMs: Long = 0L
     private var pendingResumePositionMs: Long = 0L
@@ -90,6 +105,8 @@ class AnimeOnlinePlaybackActivity : Activity() {
             return
         }
         coordinator = session?.coordinator
+        playbackSession = session
+        currentEpisodeIndex = session?.initialTargetIndex ?: 0
         val title = session?.title ?: intent.getStringExtra(EXTRA_TITLE)
             .orEmpty().ifBlank { "CopyACGN 在线播放" }
         progressKey = session?.progressKey ?: intent.getStringExtra(EXTRA_PROGRESS_KEY)
@@ -161,6 +178,7 @@ class AnimeOnlinePlaybackActivity : Activity() {
     private fun startSource(source: PlaybackSource, attempt: AnimePlaybackAttempt?) {
         releaseCurrentPlayer()
         currentAttemptId = attempt?.id
+        currentAttempt = attempt
         currentAttemptStarted = false
         // A failed line never contributes a new resume position to its replacement.
         pendingResumePositionMs = baselineResumePositionMs
@@ -181,6 +199,7 @@ class AnimeOnlinePlaybackActivity : Activity() {
         source.mimeType?.takeIf(String::isNotBlank)?.let(mediaItemBuilder::setMimeType)
         if (source.protocol == PlaybackProtocol.HLS) mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
         val mediaItem = mediaItemBuilder.build()
+        val cacheFactory = PlaybackCache.dataSourceFactory(this, httpFactory)
 
         val exoPlayer = ExoPlayer.Builder(this).build().apply {
             setSeekBackIncrementMs(SEEK_INCREMENT_MS)
@@ -202,15 +221,25 @@ class AnimeOnlinePlaybackActivity : Activity() {
                     restoreSavedPosition(exoPlayer)
                     // READY proves Media3 loaded and initialized this attempt; resolution alone does not.
                     val accepted = attempt == null || coordinator?.onPlaybackStarted(attempt.id) == true
-                    if (accepted) currentAttemptStarted = true
+                    if (accepted) {
+                        currentAttemptStarted = true
+                        saveWorkLevelProgress(completed = false)
+                    }
                 }
-                if (playbackState == Player.STATE_ENDED) clearSavedPosition()
+                if (playbackState == Player.STATE_ENDED) {
+                    saveWorkLevelProgress(completed = true)
+                    clearSavedPosition()
+                }
             }
         })
 
         when (source.protocol) {
-            PlaybackProtocol.HLS -> exoPlayer.setMediaSource(HlsMediaSource.Factory(httpFactory).createMediaSource(mediaItem))
-            PlaybackProtocol.PROGRESSIVE -> exoPlayer.setMediaItem(mediaItem)
+            PlaybackProtocol.HLS -> {
+                exoPlayer.setMediaSource(HlsMediaSource.Factory(cacheFactory).createMediaSource(mediaItem))
+            }
+            PlaybackProtocol.PROGRESSIVE -> {
+                exoPlayer.setMediaSource(ProgressiveMediaSource.Factory(cacheFactory).createMediaSource(mediaItem))
+            }
             else -> {
                 handlePlaybackFailure(attempt, "当前播放格式暂未接入 Media3。")
                 return
@@ -365,9 +394,9 @@ class AnimeOnlinePlaybackActivity : Activity() {
 
     override fun onDestroy() {
         destroyed = true
+        savePlaybackProgress()
         playbackScope.cancel()
         progressHandler.removeCallbacks(progressSaver)
-        savePlaybackProgress()
         sessionId?.let(AnimePlaybackSessionRegistry::remove)
         coordinator?.close()
         coordinator = null
@@ -375,6 +404,9 @@ class AnimeOnlinePlaybackActivity : Activity() {
         playerView = null
         topBar = null
         speedButton = null
+        episodeTitleView = null
+        previousEpisodeButton = null
+        nextEpisodeButton = null
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         super.onDestroy()
     }
@@ -428,13 +460,40 @@ class AnimeOnlinePlaybackActivity : Activity() {
             ellipsize = android.text.TextUtils.TruncateAt.END
             gravity = Gravity.CENTER_VERTICAL
         }
-        controls.addView(
-            titleView,
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
+        episodeTitleView = titleView
+        controls.addView(titleView, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
                 marginStart = dp(4)
-                marginEnd = dp(8)
-            },
-        )
+                marginEnd = dp(4)
+            })
+        val previous = TextView(this).apply {
+            text = "上一集"
+            textSize = 12f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            contentDescription = "上一集"
+            isClickable = true
+            isFocusable = true
+            setPadding(dp(5), 0, dp(5), 0)
+            setOnClickListener { switchEpisode(-1) }
+            visibility = if (playbackSession != null) View.VISIBLE else View.GONE
+        }
+        previousEpisodeButton = previous
+        controls.addView(previous, LinearLayout.LayoutParams(dp(54), dp(48)))
+        val next = TextView(this).apply {
+            text = "下一集"
+            textSize = 12f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            contentDescription = "下一集"
+            isClickable = true
+            isFocusable = true
+            setPadding(dp(5), 0, dp(5), 0)
+            setOnClickListener { switchEpisode(1) }
+            visibility = if (playbackSession != null) View.VISIBLE else View.GONE
+        }
+        nextEpisodeButton = next
+        controls.addView(next, LinearLayout.LayoutParams(dp(54), dp(48)))
+
         val speed = TextView(this).apply {
             text = "1.0×"
             textSize = 14f
@@ -448,6 +507,7 @@ class AnimeOnlinePlaybackActivity : Activity() {
         }
         speedButton = speed
         controls.addView(speed, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(44)))
+        updateEpisodeButtonAvailability()
         root.addView(
             controls,
             FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, dp(52), Gravity.TOP),
@@ -467,6 +527,88 @@ class AnimeOnlinePlaybackActivity : Activity() {
             true
         }
         popup.show()
+    }
+
+    private fun updateEpisodeButtonAvailability() {
+        val targets = playbackSession?.episodeTargets.orEmpty()
+        previousEpisodeButton?.isEnabled = !switchingEpisode && currentEpisodeIndex > 0
+        nextEpisodeButton?.isEnabled = !switchingEpisode && currentEpisodeIndex < targets.lastIndex
+        previousEpisodeButton?.alpha = if (previousEpisodeButton?.isEnabled == true) 1f else 0.45f
+        nextEpisodeButton?.alpha = if (nextEpisodeButton?.isEnabled == true) 1f else 0.45f
+    }
+
+    private fun switchEpisode(delta: Int) {
+        val session = playbackSession ?: return
+        if (switchingEpisode) return
+        val targetIndex = currentEpisodeIndex + delta
+        val target = session.episodeTargets.getOrNull(targetIndex)
+        if (target == null) {
+            Toast.makeText(this, if (delta < 0) "已经是第一集。" else "已经是最后一集。", Toast.LENGTH_SHORT).show()
+            return
+        }
+        savePlaybackProgress()
+        saveWorkLevelProgress(completed = false)
+        switchingEpisode = true
+        updateEpisodeButtonAvailability()
+        val nextCoordinator = AnimePlaybackCoordinator(
+            AnimePlaybackPlanner.candidates(session.animeStructure, session.contentId, target),
+            session.resolver,
+        )
+        playbackScope.launch {
+            when (val result = nextCoordinator.resolveNextPlayable()) {
+                is AnimePlaybackResolution.Ready -> {
+                    val previous = coordinator
+                    coordinator = nextCoordinator
+                    currentEpisodeIndex = targetIndex
+                    val title = target.episode.title.ifBlank { "第 ${target.episode.number ?: targetIndex + 1} 集" }
+                    episodeTitleView?.text = "${session.title.substringBeforeLast(" - ")} - $title"
+                    progressKey = "${session.contentId.value}::${target.episode.id.value}"
+                    baselineResumePositionMs = loadSavedPosition()
+                    pendingResumePositionMs = baselineResumePositionMs
+                    switchingEpisode = false
+                    updateEpisodeButtonAvailability()
+                    previous?.close()
+                    startAttempt(result.attempt)
+                }
+                is AnimePlaybackResolution.Exhausted -> {
+                    nextCoordinator.close()
+                    switchingEpisode = false
+                    updateEpisodeButtonAvailability()
+                    Toast.makeText(this@AnimeOnlinePlaybackActivity, "该集暂无可用播放线路。", Toast.LENGTH_LONG).show()
+                }
+                AnimePlaybackResolution.Closed,
+                AnimePlaybackResolution.AlreadyPlaying,
+                AnimePlaybackResolution.AlreadyResolving -> {
+                    nextCoordinator.close()
+                    switchingEpisode = false
+                    updateEpisodeButtonAvailability()
+                    Toast.makeText(this@AnimeOnlinePlaybackActivity, "无法切换到该集，请重试。", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    private fun saveWorkLevelProgress(completed: Boolean) {
+        val session = playbackSession ?: return
+        val attempt = currentAttempt ?: return
+        if (!currentAttemptStarted && !completed) return
+        val activePlayer = player
+        val duration = activePlayer?.duration?.takeIf { it != C.TIME_UNSET && it > 0L }
+        val position = if (completed) (duration ?: activePlayer?.currentPosition ?: 0L) else activePlayer?.currentPosition ?: 0L
+        val safePosition = if (duration != null) position.coerceIn(0L, duration) else position.coerceAtLeast(0L)
+        AndroidUserDataStore.get(applicationContext).saveProgressFromPlayer(
+            ReadingProgress(
+                contentId = session.contentId,
+                updatedAtEpochMs = System.currentTimeMillis().coerceAtLeast(0L),
+                payload = ProgressPayload.Anime(
+                    seasonId = attempt.candidate.line.id,
+                    episodeId = attempt.candidate.episode.id,
+                    positionMs = safePosition,
+                    durationMs = duration,
+                    completed = completed,
+                ),
+            ),
+        )
     }
 
     private fun validHeader(name: String, value: String): Boolean =
@@ -489,6 +631,7 @@ class AnimeOnlinePlaybackActivity : Activity() {
         if (reachedEnd || position <= 2_000L) clearSavedPosition()
         else progressPreferences.edit().putLong(key, position).apply()
         baselineResumePositionMs = if (reachedEnd || position <= 2_000L) 0L else position
+        saveWorkLevelProgress(completed = reachedEnd)
     }
 
     private fun clearSavedPosition() {

@@ -69,6 +69,16 @@ class OmoFunHtmlParserTest {
     }
 
     @Test
+    fun alternateEmptySearchMessagesAreNotReportedAsParserFailures() {
+        val html = "<html><body><div class=search-empty>很抱歉，未找到您搜索的内容</div></body></html>"
+        assertEquals(emptyList(), OmoFunHtmlParser.parseSummaries(html, allowEmpty = true))
+        val videoNoResults = "<html><body><p>没有找到与测试关键词相关的视频</p></body></html>"
+        assertEquals(emptyList(), OmoFunHtmlParser.parseSummaries(videoNoResults, allowEmpty = true))
+        val descriptive = "<html><body><p>没有找到与测试关键词相关的结果</p></body></html>"
+        assertEquals(emptyList(), OmoFunHtmlParser.parseSummaries(descriptive, allowEmpty = true))
+    }
+
+    @Test
     fun unrelatedHtmlIsNotAcceptedAsEmptySearchOrDetail() {
         assertFailsWith<ProviderException> {
             OmoFunHtmlParser.parseSummaries("<html><body>security check</body></html>", allowEmpty = true)

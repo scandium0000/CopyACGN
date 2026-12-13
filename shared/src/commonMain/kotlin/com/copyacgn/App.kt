@@ -66,10 +66,15 @@ import com.copyacgn.domain.model.DownloadContentType
 import com.copyacgn.domain.model.DownloadFormat
 import com.copyacgn.domain.model.PlaybackProtocol
 import com.copyacgn.domain.repository.ReadingContentRepository
+import com.copyacgn.domain.repository.LibraryRepository
+import com.copyacgn.domain.repository.BrowseHistoryRepository
+import com.copyacgn.domain.repository.ProgressRepository
+import com.copyacgn.domain.repository.DownloadTaskRepository
 import com.copyacgn.domain.model.ProviderId
 import com.copyacgn.domain.playback.AnimePlaybackAttempt
 import com.copyacgn.domain.playback.AnimePlaybackCoordinator
 import com.copyacgn.domain.playback.AnimePlaybackResolution
+import com.copyacgn.domain.playback.AnimePlaybackTarget
 import com.copyacgn.ui.components.ErrorBanner
 import com.copyacgn.ui.components.LoadingState
 import com.copyacgn.ui.screens.AboutScreen
@@ -134,17 +139,28 @@ import kotlin.time.ExperimentalTime
 fun App(
     onOpenLocalVideos: (() -> Unit)? = null,
     onOpenDownloads: (() -> Unit)? = null,
-    onPlayOnlineVideo: ((AnimePlaybackCoordinator, AnimePlaybackAttempt, String) -> Unit)? = null,
+    onPlayOnlineVideo: ((AnimePlaybackCoordinator, AnimePlaybackAttempt, String, ContentStructure.Anime, List<AnimePlaybackTarget>, suspend (com.copyacgn.domain.model.PlaybackRequest) -> com.copyacgn.domain.model.PlaybackSource) -> Unit)? = null,
     onQueueDownloadPlans: ((List<DownloadPlan>) -> Unit)? = null,
+    onOpenDownloadedFile: ((String) -> Boolean)? = null,
+    libraryRepositoryOverride: LibraryRepository? = null,
+    browseHistoryRepositoryOverride: BrowseHistoryRepository? = null,
+    progressRepositoryOverride: ProgressRepository? = null,
+    downloadTaskRepositoryOverride: DownloadTaskRepository? = null,
 ) {
     val scope = rememberCoroutineScope()
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
 
     val localSettings = remember { Settings() }
-    val libraryRepository = remember(localSettings) { SettingsLibraryRepository(localSettings) }
-    val browseHistoryRepository = remember(localSettings) { SettingsBrowseHistoryRepository(localSettings) }
-    val progressRepository = remember(localSettings) { SettingsProgressRepository(localSettings) }
+    val libraryRepository = remember(localSettings, libraryRepositoryOverride) {
+        libraryRepositoryOverride ?: SettingsLibraryRepository(localSettings)
+    }
+    val browseHistoryRepository = remember(localSettings, browseHistoryRepositoryOverride) {
+        browseHistoryRepositoryOverride ?: SettingsBrowseHistoryRepository(localSettings)
+    }
+    val progressRepository = remember(localSettings, progressRepositoryOverride) {
+        progressRepositoryOverride ?: SettingsProgressRepository(localSettings)
+    }
     val readerPreferencesRepository = remember(localSettings) { SettingsReaderPreferencesRepository(localSettings) }
 
     val networkSettingsRepository = remember {
@@ -171,7 +187,7 @@ fun App(
     val networkController = remember(networkSettingsRepository, networkProbe) {
         NetworkToolboxController(scope, networkSettingsRepository, networkProbe)
     }
-    val controller = remember(libraryRepository, progressRepository) {
+    val controller = remember(libraryRepository, progressRepository, browseHistoryRepository, downloadTaskRepositoryOverride) {
         // Home now loads manga, novels and anime through independent shelf requests.
         // The legacy mixed catalog is requested lazily for Rank and Library only.
         AppController(
@@ -181,6 +197,7 @@ fun App(
             libraryRepository = libraryRepository,
             progressRepository = progressRepository,
             browseHistoryRepository = browseHistoryRepository,
+            downloadTaskRepository = downloadTaskRepositoryOverride,
         )
     }
     val homeController = remember(controller) { controller.newHomeController(scope) }
@@ -345,6 +362,7 @@ fun App(
                         onBack = { navController.popBackStack() },
                         onToggleLibrary = controller::toggleCurrentLibraryEntry,
                         onRetry = { controller.openWork(contentId) },
+                        onOpenDownloadedFile = { path -> onOpenDownloadedFile?.invoke(path) ?: false },
                         onRequestDownload = { selection ->
                             scope.launch {
                                 try {
@@ -417,10 +435,16 @@ fun App(
                                                     when (val result = playbackCoordinator.resolveNextPlayable()) {
                                                         is AnimePlaybackResolution.Ready -> {
                                                             playbackHandedOff = true
+                                                            val seriesTargets = anime.episodes
+                                                                .filter { it.lineId == line.id }
+                                                                .map { AnimePlaybackTarget(line, it) }
                                                             onPlayOnlineVideo.invoke(
                                                                 playbackCoordinator,
                                                                 result.attempt,
                                                                 "${work.title} - ${episode.title}",
+                                                                anime,
+                                                                seriesTargets,
+                                                                builtInProvider::resolvePlayback,
                                                             )
                                                             // The Activity/session registry owns the coordinator from here.
                                                             activePlaybackCoordinator = null
@@ -588,6 +612,7 @@ private suspend fun buildDownloadPlans(
         DownloadContentType.MANGA -> selection.items.map { item ->
             val chapter = readingRepository.mangaChapter(providerId, contentId, ChapterId(item.id))
             DownloadPlanFactory.mangaChapter(contentId, sourceId, selection.workTitle, chapter)
+                .copy(itemId = item.id, groupId = item.groupId, itemTitle = item.title)
         }
         DownloadContentType.LIGHT_NOVEL -> selection.items.map { item ->
             val volume = readingRepository.novelVolume(providerId, contentId, VolumeId(item.id))
@@ -598,7 +623,7 @@ private suspend fun buildDownloadPlans(
                 author = selection.author,
                 volume = volume,
                 coverUrl = workCoverUrl,
-            )
+            ).copy(itemId = item.id, groupId = item.groupId, itemTitle = item.title)
         }
         DownloadContentType.ANIME -> {
             val structure = animeStructure ?: error("动漫剧集目录已失效，请刷新详情后重试。")
@@ -630,7 +655,7 @@ private suspend fun buildDownloadPlans(
                                 manifestUrl = source.uri,
                                 requestHeaders = source.requestHeaders,
                                 expiresAtEpochMs = source.expiresAtEpochMs,
-                            )
+                            ).copy(itemId = item.id, groupId = item.groupId, itemTitle = item.title)
                         }
                         is AnimePlaybackResolution.Exhausted -> error("剧集播放清单解析失败：${resolution.lastError ?: "没有可用线路"}")
                         AnimePlaybackResolution.Closed -> error("剧集解析已关闭。")

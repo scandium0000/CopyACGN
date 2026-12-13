@@ -87,17 +87,19 @@ class BuiltInProviderTest {
         val anime = provider.search("柯南", PageRequest(type = ContentType.ANIME))
         assertEquals(listOf("yinghua:anime:64368"), anime.items.map { it.id.value })
         assertTrue(copyRequests.isEmpty())
-        assertEquals(listOf("/u"), animeRequests)
+        assertEquals(listOf("/u", "/"), animeRequests) // Anime search also warms the local fuzzy-search catalog.
 
         val manga = provider.search("索引", PageRequest(limit = 1, type = ContentType.MANGA))
         assertEquals(listOf("copymanga:manga:star-library"), manga.items.map { it.id.value })
         assertEquals("copy:1:0", manga.nextCursor)
         assertEquals(listOf("/api/v3/search/comic"), copyRequests)
-        assertEquals(listOf("/u"), animeRequests)
+        // The earlier anime search warmed the local catalog; manga search must not
+        // erase or repeat that request, so the recorded anime paths remain unchanged.
+        assertEquals(listOf("/u", "/"), animeRequests)
 
         val unsupportedByCopy = provider.catalog(PageRequest(type = ContentType.ANIME))
         assertEquals(3, unsupportedByCopy.items.size)
-        assertEquals(listOf("/u", "/"), animeRequests)
+        assertEquals(listOf("/u", "/", "/"), animeRequests)
         assertEquals(listOf("/api/v3/search/comic"), copyRequests)
         provider.close()
     }

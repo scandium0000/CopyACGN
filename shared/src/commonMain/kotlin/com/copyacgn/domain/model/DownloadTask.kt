@@ -22,6 +22,10 @@ data class DownloadTask(
     val progressBytes: Long = 0L,
     val totalBytes: Long? = null,
     val outputPath: String? = null,
+    /** Stable section identity; nullable to keep R10 task records readable. */
+    val itemId: String? = null,
+    val groupId: String? = null,
+    val itemTitle: String? = null,
     val createdAtEpochMs: Long,
     val updatedAtEpochMs: Long = createdAtEpochMs,
     val errorMessage: String? = null,
@@ -32,6 +36,9 @@ data class DownloadTask(
         require(totalBytes == null || totalBytes >= 0L)
         require(createdAtEpochMs >= 0L && updatedAtEpochMs >= createdAtEpochMs)
         require(outputPath == null || outputPath.isNotBlank())
+        require(itemId == null || (itemId.isNotBlank() && itemId.length <= 512))
+        require(groupId == null || (groupId.isNotBlank() && groupId.length <= 512))
+        require(itemTitle == null || (itemTitle.isNotBlank() && itemTitle.length <= 300))
         require(when (contentType) {
             DownloadContentType.LIGHT_NOVEL -> outputFormat == DownloadFormat.EPUB
             DownloadContentType.MANGA -> outputFormat == DownloadFormat.CBZ

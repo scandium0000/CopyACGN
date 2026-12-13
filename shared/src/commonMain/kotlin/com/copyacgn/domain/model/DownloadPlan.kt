@@ -39,4 +39,8 @@ data class DownloadPlan(
     val hlsManifestUrl: String? = null,
     val requestHeaders: Map<String, String> = emptyMap(),
     val expiresAtEpochMs: Long? = null,
+    /** Stable section identity carried into the durable download task. */
+    val itemId: String? = null,
+    val groupId: String? = null,
+    val itemTitle: String? = null,
 )

@@ -54,6 +54,9 @@ data class DownloadRequest(
     val hlsManifestUrl: String? = null,
     val requestHeaders: Map<String, String> = emptyMap(),
     val expiresAtEpochMs: Long? = null,
+    val itemId: String? = null,
+    val groupId: String? = null,
+    val itemTitle: String? = null,
 )
 
 object CopyDownloadManager {
@@ -72,7 +75,22 @@ object CopyDownloadManager {
         validate(request)
         val safeTaskId = safeTaskId(request.taskId)
         val repository = AndroidDownloadTaskStore.repository
-        require(repository.observeTasks().first().none { it.id == safeTaskId }) { "下载任务 ID 已存在。" }
+        val existingTasks = repository.observeTasks().first()
+        require(existingTasks.none { it.id == safeTaskId }) { "下载任务 ID 已存在。" }
+        if (!request.itemId.isNullOrBlank()) {
+            val duplicate = existingTasks.firstOrNull { task ->
+                task.contentId == request.contentId &&
+                    ((task.itemId != null && task.itemId == request.itemId && task.groupId.orEmpty() == request.groupId.orEmpty()) ||
+                        (task.itemId == null && !request.itemTitle.isNullOrBlank() && task.contentTitle.endsWith(" - ${request.itemTitle}"))) &&
+                    ((task.status == DownloadStatus.COMPLETED && task.outputPath?.let { File(it).isFile } == true) ||
+                        task.status in setOf(DownloadStatus.QUEUED, DownloadStatus.PREPARING, DownloadStatus.DOWNLOADING,
+                            DownloadStatus.PAUSED, DownloadStatus.PACKAGING, DownloadStatus.VERIFYING))
+            }
+            require(duplicate == null) {
+                if (duplicate?.status == DownloadStatus.COMPLETED) "该章节/集数已经下载，无需重复下载。"
+                else "该章节/集数已经在下载队列中。"
+            }
+        }
         val stageRoot = stagingRoot(context, safeTaskId).apply { mkdirs() }
         val resourcesJson = JSONArray()
         request.resources.forEachIndexed { index, resource ->
@@ -97,6 +115,9 @@ object CopyDownloadManager {
             put("contentType", request.contentType.name)
             put("contentId", request.contentId.take(512))
             put("sourceId", request.sourceId.take(128))
+            put("itemId", request.itemId ?: JSONObject.NULL)
+            put("groupId", request.groupId ?: JSONObject.NULL)
+            put("itemTitle", request.itemTitle?.take(300) ?: JSONObject.NULL)
             put("author", request.author.take(300))
             put("description", request.description.take(4_000))
             put("hlsManifestUrl", request.hlsManifestUrl ?: JSONObject.NULL)
@@ -134,6 +155,9 @@ object CopyDownloadManager {
                     DownloadPackage.MP4 -> DownloadFormat.MP4
                 },
                 status = DownloadStatus.QUEUED,
+                itemId = request.itemId,
+                groupId = request.groupId,
+                itemTitle = request.itemTitle?.take(300),
                 createdAtEpochMs = now,
                 updatedAtEpochMs = now,
             ),
@@ -272,6 +296,9 @@ object CopyDownloadManager {
                 contentTitle = json.optString("title", "下载任务"),
                 contentType = runCatching { DownloadContentType.valueOf(json.optString("contentType")) }.getOrDefault(DownloadContentType.MANGA),
                 sourceId = json.optString("sourceId", "unknown"),
+                itemId = json.optString("itemId").takeIf { it.isNotBlank() && it != "null" },
+                groupId = json.optString("groupId").takeIf { it.isNotBlank() && it != "null" },
+                itemTitle = json.optString("itemTitle").takeIf { it.isNotBlank() && it != "null" },
                 outputFormat = when (runCatching { DownloadPackage.valueOf(json.optString("packageType")) }.getOrDefault(DownloadPackage.CBZ)) {
                     DownloadPackage.EPUB -> DownloadFormat.EPUB
                     DownloadPackage.CBZ -> DownloadFormat.CBZ
@@ -301,6 +328,9 @@ object CopyDownloadManager {
             "数据源尚未明确允许离线下载；不能把可阅读/可播放资源自动当作下载授权。"
         }
         require(request.title.isNotBlank() && request.contentId.isNotBlank() && request.sourceId.isNotBlank())
+        require(request.itemId == null || (request.itemId.isNotBlank() && request.itemId.length <= 512))
+        require(request.groupId == null || (request.groupId.isNotBlank() && request.groupId.length <= 512))
+        require(request.itemTitle == null || (request.itemTitle.isNotBlank() && request.itemTitle.length <= 300))
         require(request.taskId.matches(Regex("^[A-Za-z0-9_-]{8,64}$")))
         require(request.resources.size <= MAX_RESOURCES)
         require(request.requestHeaders.size <= 32)

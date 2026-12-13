@@ -99,6 +99,7 @@ import com.copyacgn.domain.model.ReaderPalette
 import com.copyacgn.domain.model.ReaderPreferences
 import com.copyacgn.ui.reader.ChineseConverter
 import com.copyacgn.ui.reader.LocalGlobalTraditionalToSimplified
+import com.copyacgn.ui.reader.LocalReaderImmersiveSystemUi
 import com.copyacgn.ui.reader.displaySourceText
 import com.copyacgn.ui.reader.MangaZoomState
 import com.copyacgn.ui.reader.MangaGestureTracker
@@ -240,6 +241,12 @@ private fun MangaReaderScreen(
     ) { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showZoomHint by remember { mutableStateOf(true) }
+    var readerChromeVisible by rememberSaveable(chapter.chapterId) { mutableStateOf(true) }
+    val setImmersiveSystemUi = LocalReaderImmersiveSystemUi.current
+    SideEffect { setImmersiveSystemUi(!readerChromeVisible) }
+    DisposableEffect(setImmersiveSystemUi) {
+        onDispose { setImmersiveSystemUi(false) }
+    }
     val isLongStrip = preferences.mangaReadMode == MangaReadMode.LONG_STRIP
     val currentPage = if (isLongStrip) {
         val preferredPageId = zoomedPageId ?: latestMangaProgress.value?.pageId
@@ -365,7 +372,7 @@ private fun MangaReaderScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
+            if (readerChromeVisible) TopAppBar(
                 title = {
                     Column {
                         Text(displaySourceText(workTitle), maxLines = 1)
@@ -374,12 +381,13 @@ private fun MangaReaderScreen(
                 },
                 navigationIcon = { IconButton(onClick = ::exitMangaReader) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") } },
                 actions = {
+                    TextButton(onClick = { readerChromeVisible = false }) { Text("沉浸") }
                     TextButton(onClick = { showSettings = true }) { Text("阅读设置") }
                 },
             )
         },
         bottomBar = {
-            Column(Modifier.fillMaxWidth().navigationBarsPadding().background(MaterialTheme.colorScheme.surface)) {
+            if (readerChromeVisible) Column(Modifier.fillMaxWidth().navigationBarsPadding().background(MaterialTheme.colorScheme.surface)) {
                 if (!isLongStrip && chapter.pages.size > 1) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
@@ -479,7 +487,7 @@ private fun MangaReaderScreen(
                                     zoomedPageId = page.id
                                 }
                             },
-                            onTap = { showZoomHint = !showZoomHint },
+                            onTap = { readerChromeVisible = !readerChromeVisible },
                         )
                     }
                 }
@@ -519,7 +527,11 @@ private fun MangaReaderScreen(
                             }
                         },
                         onTap = { tap ->
-                            if (zoomState.scale <= 1.01f) {
+                            if (zoomState.scale > 1.01f) {
+                                if (tap.y < readerViewportSize.height * 0.18f) {
+                                    readerChromeVisible = !readerChromeVisible
+                                }
+                            } else {
                                 val rightToLeft = preferences.mangaReadMode == MangaReadMode.PAGE_RIGHT_TO_LEFT
                                 when {
                                     tap.x < 0.30f -> {
@@ -534,7 +546,7 @@ private fun MangaReaderScreen(
                                             pagerState.animateScrollToPage((pageIndex + delta).coerceIn(0, chapter.pages.lastIndex))
                                         }
                                     }
-                                    else -> showZoomHint = !showZoomHint
+                                    else -> readerChromeVisible = !readerChromeVisible
                                 }
                             }
                         },
@@ -542,7 +554,7 @@ private fun MangaReaderScreen(
                 }
             }
 
-            if (showZoomHint && zoomedPageId == null) {
+            if (readerChromeVisible && showZoomHint && zoomedPageId == null) {
                 Row(
                     modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()
                         .background(Color.Black.copy(alpha = 0.68f)).padding(horizontal = 12.dp, vertical = 6.dp),
@@ -753,6 +765,12 @@ private fun NovelReaderScreen(
     var showSettings by remember { mutableStateOf(false) }
     var showContents by remember { mutableStateOf(false) }
     var previewImage by remember { mutableStateOf<String?>(null) }
+    var readerChromeVisible by rememberSaveable(volume.volumeId) { mutableStateOf(true) }
+    val setImmersiveSystemUi = LocalReaderImmersiveSystemUi.current
+    SideEffect { setImmersiveSystemUi(!readerChromeVisible) }
+    DisposableEffect(setImmersiveSystemUi) {
+        onDispose { setImmersiveSystemUi(false) }
+    }
     var currentNovelProgress by remember(volume.volumeId) { mutableStateOf<ProgressPayload.Novel?>(null) }
     val resume = (currentNovelProgress ?: saved)?.takeIf { it.volumeId == volume.volumeId }
 
@@ -769,7 +787,7 @@ private fun NovelReaderScreen(
     Scaffold(
         containerColor = pageColor,
         topBar = {
-            TopAppBar(
+            if (readerChromeVisible) TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = pageColor),
                 title = {
                     Column {
@@ -779,13 +797,14 @@ private fun NovelReaderScreen(
                 },
                 navigationIcon = { IconButton(onClick = ::exitNovelReader) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回", tint = textColor) } },
                 actions = {
+                    TextButton(onClick = { readerChromeVisible = false }) { Text("沉浸", color = textColor) }
                     TextButton(onClick = { showContents = true }) { Text("目录", color = textColor) }
                     TextButton(onClick = { showSettings = true }) { Text("排版", color = textColor) }
                 },
             )
         },
         bottomBar = {
-            Row(
+            if (readerChromeVisible) Row(
                 modifier = Modifier.fillMaxWidth().navigationBarsPadding()
                     .background(pageColor).padding(horizontal = 12.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -817,12 +836,15 @@ private fun NovelReaderScreen(
         },
     ) { scaffoldPadding ->
         BoxWithConstraints(
-            modifier = Modifier.fillMaxSize().padding(scaffoldPadding).background(pageColor),
+            modifier = Modifier.fillMaxSize().padding(scaffoldPadding).background(pageColor)
+                .pointerInput(readerChromeVisible) {
+                    detectTapGestures(onTap = { readerChromeVisible = !readerChromeVisible })
+                },
         ) {
             // The page counter is a real, fixed-height layout sibling, not a guessed overlay.
             // The paginator receives the exact remaining height after this bar and page insets.
             val pageMode = preferences.novelReadMode != NovelReadMode.SCROLL
-            val pageControlHeight = if (pageMode) 44.dp else 0.dp
+            val pageControlHeight = if (pageMode && readerChromeVisible) 44.dp else 0.dp
             val contentWidthPx = with(density) {
                 (maxWidth - preferences.novelHorizontalPaddingDp.dp * 2).toPx().roundToInt().coerceAtLeast(1)
             }
@@ -1061,7 +1083,7 @@ private fun NovelReaderScreen(
                     }
                 }
 
-                if (pageMode && !volume.isLocked && volume.blocks.isNotEmpty() && pages.isNotEmpty()) {
+                if (readerChromeVisible && pageMode && !volume.isLocked && volume.blocks.isNotEmpty() && pages.isNotEmpty()) {
                     Row(
                         modifier = Modifier.fillMaxWidth().height(pageControlHeight)
                             .background(pageColor).padding(horizontal = 16.dp, vertical = 2.dp),

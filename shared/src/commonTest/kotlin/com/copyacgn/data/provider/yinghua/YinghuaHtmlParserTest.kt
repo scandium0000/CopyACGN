@@ -27,8 +27,16 @@ class YinghuaHtmlParserTest {
     @Test
     fun emptySearchIsValidButBrokenCatalogIsNot() {
         assertTrue(YinghuaHtmlParser.parseSummaries(YinghuaFixtures.emptySearch, allowEmpty = true).isEmpty())
+        val alternateEmptyState = "<html><body><div class=search-null>很抱歉，未找到您搜索的内容</div></body></html>"
+        assertTrue(YinghuaHtmlParser.parseSummaries(alternateEmptyState, allowEmpty = true).isEmpty())
+        val descriptiveEmptyState = "<html><body><p>没有找到与测试关键词相关的结果</p></body></html>"
+        assertTrue(YinghuaHtmlParser.parseSummaries(descriptiveEmptyState, allowEmpty = true).isEmpty())
         val failure = assertFailsWith<ProviderException> { YinghuaHtmlParser.parseSummaries(YinghuaFixtures.malformed) }
         assertEquals(ProviderException.Reason.INVALID_DATA, failure.reason)
+        val blocked = assertFailsWith<ProviderException> {
+            YinghuaHtmlParser.parseSummaries("<html><body>security verification required</body></html>", allowEmpty = true)
+        }
+        assertEquals(ProviderException.Reason.INVALID_DATA, blocked.reason)
     }
 
     @Test

@@ -36,6 +36,18 @@ class AgeJsonParserTest {
     }
 
     @Test
+    fun emptySearchArrayIsAValidNoResultsResponse() {
+        assertEquals(
+            emptyList(),
+            AgeJsonParser.parseSearch("""{"code":200,"data":[]}""", pageSize = 20, pageNumber = 1).items,
+        )
+        assertEquals(
+            emptyList(),
+            AgeJsonParser.parseSearch("""{"code":200,"data":{"total":0,"totalPage":0,"videos":[]}}""", pageSize = 20, pageNumber = 1).items,
+        )
+    }
+
+    @Test
     fun detailMapsEpisodeLabelsButNeverExposesPlaylistAddresses() {
         val detail = AgeJsonParser.parseDetail(
             """{"video":{"id":20260286,"name":"AGE详情","intro_clean":"简介","status":"连载","plot_arr":["校园","奇幻"],"playlists":{"bfzym3u8":[["第01集","https://media.example/secret.m3u8"],["第02集","age_encrypted_token"]],"ffm3u8":[["第1集","opaque"]]}}}""",

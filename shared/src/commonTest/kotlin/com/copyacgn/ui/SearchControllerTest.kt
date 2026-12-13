@@ -16,6 +16,7 @@ import com.copyacgn.domain.provider.Page
 import com.copyacgn.domain.provider.PageRequest
 import com.copyacgn.domain.provider.ProviderCapability
 import com.copyacgn.domain.provider.ProviderDescriptor
+import com.copyacgn.domain.provider.ProviderException
 import com.copyacgn.domain.provider.ProviderFilterOptions
 import com.copyacgn.domain.provider.SearchProvider
 import com.copyacgn.domain.provider.ProviderRegistry
@@ -78,6 +79,51 @@ class SearchControllerTest {
         controller.selectType(ContentType.LIGHT_NOVEL)
         advanceUntilIdle()
         assertTrue(controller.state.value.results.all { it.type == ContentType.LIGHT_NOVEL })
+    }
+
+    @Test
+    fun successfulAnimeSearchWithNoMatchesLeavesErrorStateEmpty() = runTest {
+        val provider = MockProvider(works = emptyList(), supportedTypes = setOf(ContentType.ANIME))
+        val controller = SearchController(
+            scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+            catalogRepository = ProviderCatalogRepository(ProviderRegistry(listOf(provider))),
+            currentProviderId = { provider.descriptor.id },
+            supportedTypes = { provider.descriptor.supportedTypes },
+            initialSelectedType = { ContentType.ANIME },
+        )
+
+        controller.beginSession()
+        controller.updateQuery("不存在的动漫")
+        controller.submitSearch()
+        advanceUntilIdle()
+
+        assertTrue(controller.state.value.hasSearched)
+        assertTrue(controller.state.value.results.isEmpty())
+        assertEquals(null, controller.state.value.errorMessage)
+        assertFalse(controller.state.value.isLoading)
+    }
+
+    @Test
+    fun genuineAnimeSourceOutageRemainsAnError() = runTest {
+        val provider = MockProvider(
+            failures = mapOf(MockProvider.Operation.SEARCH to ProviderException.Reason.UNAVAILABLE),
+            supportedTypes = setOf(ContentType.ANIME),
+        )
+        val controller = SearchController(
+            scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+            catalogRepository = ProviderCatalogRepository(ProviderRegistry(listOf(provider))),
+            currentProviderId = { provider.descriptor.id },
+            supportedTypes = { provider.descriptor.supportedTypes },
+            initialSelectedType = { ContentType.ANIME },
+        )
+
+        controller.beginSession()
+        controller.updateQuery("网络故障测试")
+        controller.submitSearch()
+        advanceUntilIdle()
+
+        assertTrue(controller.state.value.results.isEmpty())
+        assertTrue(controller.state.value.errorMessage?.contains("暂时不可用") == true)
     }
 
     @Test

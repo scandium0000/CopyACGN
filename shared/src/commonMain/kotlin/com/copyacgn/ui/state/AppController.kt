@@ -32,6 +32,7 @@ data class AppUiState(
     val library: List<LibraryEntry> = emptyList(),
     val browseHistory: List<BrowseHistoryEntry> = emptyList(),
     val progress: Map<ContentId, ReadingProgress> = emptyMap(),
+    val downloadTasks: List<DownloadTask> = emptyList(),
     val query: String = "",
     val searchResults: List<WorkSummary> = emptyList(),
     val hasSearched: Boolean = false,
@@ -60,6 +61,7 @@ class AppController(
     initialProviderId: ProviderId,
     private val autoLoadCatalog: Boolean = true,
     private val browseHistoryRepository: BrowseHistoryRepository = InMemoryBrowseHistoryRepository(),
+    private val downloadTaskRepository: DownloadTaskRepository? = null,
 ) {
     constructor(scope: CoroutineScope) : this(scope, listOf(MockProvider()), autoLoadCatalog = true)
 
@@ -70,6 +72,7 @@ class AppController(
         libraryRepository: LibraryRepository = InMemoryLibraryRepository(),
         progressRepository: ProgressRepository = InMemoryProgressRepository(),
         browseHistoryRepository: BrowseHistoryRepository = InMemoryBrowseHistoryRepository(),
+        downloadTaskRepository: DownloadTaskRepository? = null,
     ) : this(
         scope,
         ProviderCatalogRepository(ProviderRegistry(providers)),
@@ -79,6 +82,7 @@ class AppController(
         providers.first().descriptor.id,
         autoLoadCatalog,
         browseHistoryRepository,
+        downloadTaskRepository,
     )
 
     private val initialDescriptor = providerRegistry.get(initialProviderId).descriptor
@@ -130,6 +134,13 @@ class AppController(
         scope.launch {
             browseHistoryRepository.observeEntries().collect { entries ->
                 _state.update { it.copy(browseHistory = entries) }
+            }
+        }
+        downloadTaskRepository?.let { repository ->
+            scope.launch {
+                repository.observeTasks().collect { tasks ->
+                    _state.update { it.copy(downloadTasks = tasks) }
+                }
             }
         }
         if (autoLoadCatalog) refreshCatalog()

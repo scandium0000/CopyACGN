@@ -28,6 +28,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import com.copyacgn.ui.state.AppUiState
 import com.copyacgn.ui.reader.displaySourceText
 
@@ -43,6 +47,7 @@ fun ProfileScreen(
     onOpenDownloads: (() -> Unit)? = null,
     onOpenWork: (com.copyacgn.domain.model.WorkSummary) -> Unit = {},
 ) {
+    var recentExpanded by rememberSaveable { mutableStateOf(false) }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 28.dp),
@@ -100,17 +105,41 @@ fun ProfileScreen(
         }
 
         item {
-            ProfileGroup(title = "最近浏览 · ${state.browseHistory.size}") {
-                if (state.browseHistory.isEmpty()) {
-                    Text("浏览过的作品会自动保存在这里。", modifier = Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                } else {
-                    state.browseHistory.take(8).forEach { entry ->
-                        ProfileActionRow(
-                            title = entry.summary.title,
-                            subtitle = when (entry.summary.type) { com.copyacgn.domain.model.ContentType.MANGA -> "漫画"; com.copyacgn.domain.model.ContentType.LIGHT_NOVEL -> "轻小说"; com.copyacgn.domain.model.ContentType.ANIME -> "动漫" },
-                            icon = { Text("◷", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary) },
-                            onClick = { onOpenWork(entry.summary) },
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            ) {
+                Column {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable { recentExpanded = !recentExpanded }
+                            .padding(horizontal = 16.dp, vertical = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("最近浏览", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+                        Spacer(Modifier.weight(1f))
+                        Text("${state.browseHistory.size}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            text = if (recentExpanded) "⌄" else "›",
+                            modifier = Modifier.padding(start = 8.dp),
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    }
+                    if (recentExpanded) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                        if (state.browseHistory.isEmpty()) {
+                            Text("浏览过的作品会自动保存在这里。", modifier = Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else {
+                            state.browseHistory.take(20).forEach { entry ->
+                                ProfileActionRow(
+                                    title = entry.summary.title,
+                                    subtitle = when (entry.summary.type) { com.copyacgn.domain.model.ContentType.MANGA -> "漫画"; com.copyacgn.domain.model.ContentType.LIGHT_NOVEL -> "轻小说"; com.copyacgn.domain.model.ContentType.ANIME -> "动漫" },
+                                    icon = { Text("◷", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary) },
+                                    onClick = { onOpenWork(entry.summary) },
+                                )
+                            }
+                        }
                     }
                 }
             }

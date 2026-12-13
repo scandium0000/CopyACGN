@@ -8,6 +8,8 @@ import com.copyacgn.domain.model.Episode
 import com.copyacgn.domain.model.EpisodeLine
 import com.copyacgn.domain.model.PlaybackRequest
 import com.copyacgn.domain.model.PlaybackSource
+import com.copyacgn.domain.model.ProgressPayload
+import com.copyacgn.domain.model.ReadingProgress
 import com.copyacgn.domain.playback.AnimePlaybackCoordinator
 import com.copyacgn.domain.playback.AnimePlaybackPlanner
 import com.copyacgn.domain.playback.AnimePlaybackTarget
@@ -36,4 +38,22 @@ internal fun createEpisodePlaybackCoordinator(
     val target = AnimePlaybackTarget(line, episode)
     val candidates = AnimePlaybackPlanner.candidates(structure, contentId, target)
     return candidates.takeIf { it.isNotEmpty() }?.let { AnimePlaybackCoordinator(it, resolver) }
+}
+
+
+/** Resolve last watched episode; after a completed episode, continue with its successor. */
+internal fun resolveAnimeResumeTarget(
+    structure: ContentStructure.Anime,
+    progress: ReadingProgress?,
+): AnimePlaybackTarget? {
+    val saved = progress?.payload as? ProgressPayload.Anime
+        ?: return AnimePlaybackPlanner.defaultTarget(structure)
+    val line = structure.lines.firstOrNull { it.id == saved.seasonId }
+        ?: return AnimePlaybackPlanner.defaultTarget(structure)
+    val lineEpisodes = structure.episodes.filter { it.lineId == line.id }
+    val savedIndex = lineEpisodes.indexOfFirst { it.id == saved.episodeId }
+    if (savedIndex < 0) return AnimePlaybackPlanner.defaultTarget(structure)
+    val target = if (saved.completed) lineEpisodes.getOrNull(savedIndex + 1) ?: lineEpisodes[savedIndex]
+        else lineEpisodes[savedIndex]
+    return AnimePlaybackTarget(line, target)
 }

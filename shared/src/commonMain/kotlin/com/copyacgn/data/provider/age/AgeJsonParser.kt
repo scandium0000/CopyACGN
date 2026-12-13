@@ -40,7 +40,12 @@ internal object AgeJsonParser {
     }
 
     fun parseSearch(raw: String, pageSize: Int, pageNumber: Int): Page<WorkSummary> = parseRoot(raw) { root ->
-        val data = root.obj("data") ?: invalid("AGE 搜索响应缺少 data。")
+        val data = when (val value = root["data"]) {
+            is JsonObject -> value
+            is JsonArray -> if (value.isEmpty()) return@parseRoot Page(emptyList())
+                else invalid("AGE 搜索 data 数组包含无法识别的记录结构。")
+            else -> invalid("AGE 搜索响应缺少 data。")
+        }
         val videos = data.requiredArray("videos")
         val items = videos.mapNotNull { it.asObjectOrNull()?.let(::summary) }
         val totalPages = data.int("totalPage")

@@ -70,6 +70,8 @@ import com.copyacgn.domain.model.DownloadSelectionItem
 import com.copyacgn.domain.model.Episode
 import com.copyacgn.domain.model.EpisodeLine
 import com.copyacgn.domain.model.ProgressPayload
+import com.copyacgn.domain.model.DownloadTask
+import com.copyacgn.domain.model.DownloadStatus
 import com.copyacgn.domain.model.ReadingProgress
 import com.copyacgn.domain.model.WorkDetail
 import com.copyacgn.domain.model.WorkStatus
@@ -90,13 +92,20 @@ fun DetailScreen(
     onOpenReading: (ContentType, String) -> Unit,
     onOpenEpisode: (ContentId, Episode, EpisodeLine) -> Unit,
     onRequestDownload: (DetailDownloadSelection) -> Unit = {},
+    onOpenDownloadedFile: (String) -> Boolean = { false },
 ) {
     val detail = state.detail
     val selectableItems = detail?.let(::detailDownloadItems).orEmpty()
+    val availableDownloadItems = detail?.let { current ->
+        detailDownloadItems(current).filter { item ->
+            !findSectionDownloadTask(state.downloadTasks, current.summary.id.value, item.id, item.groupId, item.title)
+                .isUnavailableForRedownload()
+        }
+    }.orEmpty()
     var selectionMode by rememberSaveable(detail?.summary?.id?.value) { mutableStateOf(false) }
     var selectedKeys by remember(detail?.summary?.id?.value) { mutableStateOf(emptySet<String>()) }
     var pendingDownloadSelection by remember(detail?.summary?.id?.value) { mutableStateOf<DetailDownloadSelection?>(null) }
-    val allSelected = selectableItems.isNotEmpty() && selectedKeys.containsAll(selectableItems.map { it.key })
+    val allSelected = availableDownloadItems.isNotEmpty() && selectedKeys.containsAll(availableDownloadItems.map { it.key })
     Scaffold(
         topBar = {
             TopAppBar(
@@ -118,7 +127,7 @@ fun DetailScreen(
                 actions = {
                     if (detail != null && selectionMode) {
                         TextButton(onClick = {
-                            selectedKeys = if (allSelected) emptySet() else selectableItems.map { it.key }.toSet()
+                            selectedKeys = if (allSelected) emptySet() else availableDownloadItems.map { it.key }.toSet()
                         }) {
                             Text(if (allSelected) "取消全选" else "全选")
                         }
@@ -139,7 +148,7 @@ fun DetailScreen(
                     Button(
                         onClick = {
                             val work = detail.summary
-                            val chosen = selectableItems.filter { it.key in selectedKeys }
+                            val chosen = availableDownloadItems.filter { it.key in selectedKeys }
                             if (chosen.isNotEmpty()) {
                                 pendingDownloadSelection = DetailDownloadSelection(
                                     contentId = work.id.value,
@@ -176,6 +185,7 @@ fun DetailScreen(
                 onToggleLibrary = onToggleLibrary,
                 onOpenReading = onOpenReading,
                 onOpenEpisode = onOpenEpisode,
+                onOpenDownloadedFile = onOpenDownloadedFile,
                 selectionMode = selectionMode,
                 selectedKeys = selectedKeys,
                 onToggleSelection = { item ->
@@ -220,6 +230,7 @@ private fun DetailContent(
     onToggleLibrary: () -> Unit,
     onOpenReading: (ContentType, String) -> Unit,
     onOpenEpisode: (ContentId, Episode, EpisodeLine) -> Unit,
+    onOpenDownloadedFile: (String) -> Boolean,
     selectionMode: Boolean,
     selectedKeys: Set<String>,
     onToggleSelection: (DownloadSelectionItem) -> Unit,
@@ -229,7 +240,9 @@ private fun DetailContent(
     val inLibrary = work.id in state.libraryIds
     val readingTarget = resolveDetailReadingTarget(detail, state.progress[work.id])
     val animeStructure = detail.structure as? ContentStructure.Anime
-    val animePlaybackTarget = animeStructure?.let(::defaultAnimePlaybackTarget)
+    val animePlaybackTarget = animeStructure?.let { resolveAnimeResumeTarget(it, state.progress[work.id]) }
+    val workProgress = state.progress[work.id]
+    val animeProgress = workProgress?.payload as? ProgressPayload.Anime
     var reverseOrder by rememberSaveable(work.id.value) { mutableStateOf(false) }
     var descriptionExpanded by rememberSaveable(work.id.value) { mutableStateOf(false) }
     val downloadableChapters = when (val structure = detail.structure) {
@@ -482,11 +495,15 @@ private fun DetailContent(
                         columns = gridColumns,
                         lineId = line.id.value,
                         selectedKeys = selectedKeys,
+                        downloadTask = { episode -> findSectionDownloadTask(state.downloadTasks, work.id.value, episode.id.value, line.id.value, episode.title) },
+                        lastReadEpisodeId = animeProgress?.episodeId?.value.takeIf { animeProgress?.seasonId == line.id },
                     ) { episode ->
+                        val task = findSectionDownloadTask(state.downloadTasks, work.id.value, episode.id.value, line.id.value, episode.title)
                         if (selectionMode) {
-                            onToggleSelection(DownloadSelectionItem(episode.id.value, episode.title, line.id.value))
+                            if (!task.isUnavailableForRedownload()) onToggleSelection(DownloadSelectionItem(episode.id.value, episode.title, line.id.value))
                         } else {
-                            onOpenEpisode(work.id, episode, line)
+                            val openedLocally = task?.outputPath?.let(onOpenDownloadedFile) == true
+                            if (!openedLocally) onOpenEpisode(work.id, episode, line)
                         }
                     }
                 }
@@ -502,16 +519,31 @@ private fun DetailContent(
                         columns = gridColumns,
                         selectedKeys = selectedKeys,
                         selectionKey = { chapter -> chapterDownloadItem(detail.structure, chapter)?.key.orEmpty() },
+                        downloadTask = { chapter ->
+                            chapterDownloadItem(detail.structure, chapter)?.let { item ->
+                                findSectionDownloadTask(state.downloadTasks, work.id.value, item.id, item.groupId, item.title)
+                            }
+                        },
+                        lastReadSectionId = when (val payload = workProgress?.payload) {
+                            is ProgressPayload.Manga -> payload.chapterId.value
+                            is ProgressPayload.Novel -> payload.volumeId?.value ?: payload.chapterId.value.removePrefix("volume-")
+                            else -> null
+                        },
                     ) { chapter ->
+                        val item = chapterDownloadItem(detail.structure, chapter)
+                        val task = item?.let { findSectionDownloadTask(state.downloadTasks, work.id.value, it.id, it.groupId, it.title) }
                         if (selectionMode) {
-                            chapterDownloadItem(detail.structure, chapter)?.let(onToggleSelection)
+                            if (!task.isUnavailableForRedownload()) item?.let(onToggleSelection)
                         } else {
-                            when (detail.structure) {
-                                is ContentStructure.Manga -> onOpenReading(ContentType.MANGA, chapter.id.value)
-                                is ContentStructure.LightNovel -> chapter.volumeId?.let {
-                                    onOpenReading(ContentType.LIGHT_NOVEL, it.value)
+                            val openedLocally = task?.outputPath?.let(onOpenDownloadedFile) == true
+                            if (!openedLocally) {
+                                when (detail.structure) {
+                                    is ContentStructure.Manga -> onOpenReading(ContentType.MANGA, chapter.id.value)
+                                    is ContentStructure.LightNovel -> chapter.volumeId?.let {
+                                        onOpenReading(ContentType.LIGHT_NOVEL, it.value)
+                                    }
+                                    is ContentStructure.Anime -> Unit
                                 }
-                                is ContentStructure.Anime -> Unit
                             }
                         }
                     }
@@ -568,6 +600,8 @@ private fun EpisodeGridRow(
     columns: Int,
     lineId: String,
     selectedKeys: Set<String>,
+    downloadTask: (Episode) -> DownloadTask?,
+    lastReadEpisodeId: String?,
     onOpenEpisode: (Episode) -> Unit,
 ) {
     CompactGridRow(columns) { column ->
@@ -580,6 +614,9 @@ private fun EpisodeGridRow(
                 title = episode.title.ifBlank { "第 ${episode.number ?: rowIndex * columns + column + 1} 集" },
                 subtitle = episode.durationMs?.let { "${it / 60_000} 分钟" },
                 selected = "$lineId::${episode.id.value}" in selectedKeys,
+                downloaded = downloadTask(episode).isDownloadedFileReady(),
+                lastRead = episode.id.value == lastReadEpisodeId,
+                statusText = downloadTask(episode).downloadStatusLabel(),
                 onClick = { onOpenEpisode(episode) },
             )
         }
@@ -593,6 +630,8 @@ private fun ChapterGridRow(
     columns: Int,
     selectedKeys: Set<String>,
     selectionKey: (Chapter) -> String,
+    downloadTask: (Chapter) -> DownloadTask?,
+    lastReadSectionId: String?,
     onOpenSection: (Chapter) -> Unit,
 ) {
     CompactGridRow(columns) { column ->
@@ -605,6 +644,9 @@ private fun ChapterGridRow(
                 title = chapter.title.ifBlank { "第 ${chapter.number ?: rowIndex * columns + column + 1} 话" },
                 subtitle = null,
                 selected = selectionKey(chapter) in selectedKeys,
+                downloaded = downloadTask(chapter).isDownloadedFileReady(),
+                lastRead = chapterDownloadItemForReadId(chapter) == lastReadSectionId,
+                statusText = downloadTask(chapter).downloadStatusLabel(),
                 onClick = { onOpenSection(chapter) },
             )
         }
@@ -627,6 +669,9 @@ private fun CompactStructureCell(
     title: String,
     subtitle: String?,
     selected: Boolean = false,
+    downloaded: Boolean = false,
+    lastRead: Boolean = false,
+    statusText: String? = null,
     onClick: (() -> Unit)? = null,
 ) {
     Surface(
@@ -634,7 +679,14 @@ private fun CompactStructureCell(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         contentColor = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-        border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(
+            if (selected || lastRead || downloaded) 2.dp else 1.dp,
+            when {
+                lastRead || selected -> MaterialTheme.colorScheme.primary
+                downloaded -> Color(0xFFFF9800)
+                else -> MaterialTheme.colorScheme.outlineVariant
+            },
+        ),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp).padding(horizontal = 9.dp, vertical = 9.dp),
@@ -647,11 +699,12 @@ private fun CompactStructureCell(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (!subtitle.isNullOrBlank()) {
+            val secondary = listOfNotNull(subtitle, statusText).joinToString(" · ").takeIf { it.isNotBlank() }
+            if (secondary != null) {
                 Text(
-                    subtitle,
+                    secondary,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (downloaded && !lastRead) Color(0xFFFF9800) else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                 )
             }
@@ -765,3 +818,36 @@ private fun resolveDetailReadingTarget(
     }
     is ContentStructure.Anime -> null
 }
+
+
+private fun findSectionDownloadTask(
+    tasks: List<DownloadTask>,
+    contentId: String,
+    itemId: String,
+    groupId: String?,
+    itemTitle: String,
+): DownloadTask? = tasks.firstOrNull { task ->
+    if (task.contentId != contentId) false
+    else if (task.itemId != null) task.itemId == itemId && task.groupId.orEmpty() == groupId.orEmpty()
+    else task.contentTitle.endsWith(" - $itemTitle")
+}
+
+private fun DownloadTask?.isDownloadedFileReady(): Boolean = this?.let {
+    it.status == DownloadStatus.COMPLETED && !it.outputPath.isNullOrBlank()
+} == true
+
+private fun DownloadTask?.isUnavailableForRedownload(): Boolean = isDownloadedFileReady() ||
+    this?.status?.let { it in setOf(
+        DownloadStatus.QUEUED, DownloadStatus.PREPARING, DownloadStatus.DOWNLOADING,
+        DownloadStatus.PAUSED, DownloadStatus.PACKAGING, DownloadStatus.VERIFYING,
+    ) } == true
+
+private fun DownloadTask?.downloadStatusLabel(): String? = when {
+    isDownloadedFileReady() -> "已下载"
+    this?.status?.let { it in setOf(DownloadStatus.QUEUED, DownloadStatus.PREPARING, DownloadStatus.DOWNLOADING,
+        DownloadStatus.PAUSED, DownloadStatus.PACKAGING, DownloadStatus.VERIFYING) } == true -> "下载中"
+    else -> null
+}
+
+private fun chapterDownloadItemForReadId(chapter: Chapter): String =
+    chapter.volumeId?.value ?: chapter.id.value

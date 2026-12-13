@@ -136,9 +136,44 @@ internal object OmoFunHtmlParser {
     }
 
     private fun isRecognizedEmptySearch(document: Document): Boolean {
-        if (document.selectFirst(".module-empty, .search-empty, .no-result, .no-results") != null) return true
-        val text = document.body()?.text().orEmpty()
-        return listOf("没有找到相关作品", "暂无搜索结果", "没有相关结果", "未找到相关内容").any(text::contains)
+        if (document.selectFirst(
+                ".module-empty, .search-empty, .no-result, .no-results, .search-no-result, " +
+                    ".empty-search, .module-empty-info, [data-empty-results]",
+            ) != null
+        ) return true
+        val compactText = document.body()?.text().orEmpty().replace(Regex("\\s+"), "")
+        val explicitMessages = listOf(
+            "没有找到相关作品",
+            "暂无搜索结果",
+            "没有相关结果",
+            "未找到相关内容",
+            "没有搜索结果",
+            "搜索结果为空",
+            "没有找到您想要的结果",
+            "未搜索到相关动漫",
+            "暂无相关动漫",
+            "很抱歉，未找到您搜索的内容",
+            "抱歉，没有找到相关内容",
+            "没有找到相关视频",
+            "未搜索到相关视频",
+            "暂无相关视频",
+            "没有相关影片",
+            "暂无相关数据",
+            "没有找到相关数据",
+            "未能搜索到相关内容",
+            "没有搜到相关内容",
+            "查无相关结果",
+        )
+        if (explicitMessages.any(compactText::contains)) return true
+        val hasNoMatchPhrase = listOf(
+            "没有找到与", "未找到与", "未能找到与", "没有匹配到", "未匹配到",
+            "没有找到", "未找到", "未能找到", "未搜索到", "搜索不到", "没有搜到", "查无",
+        ).any(compactText::contains)
+        val hasSearchContext = listOf("相关", "符合条件", "搜索", "查询", "关键词")
+            .any(compactText::contains)
+        val hasContentContext = listOf("结果", "作品", "内容", "动漫", "视频", "影片", "数据")
+            .any(compactText::contains)
+        return hasNoMatchPhrase && hasSearchContext && hasContentContext
     }
 
     private fun normalizePath(href: String): String {
