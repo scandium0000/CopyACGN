@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
-name: CopyACGN R11.10 Anime Search Regression Fix
+name: CopyACGN R11.11 ZIP Validation Fix
 
 on:
   workflow_dispatch:
     inputs:
       zip_path:
-        description: Repository path of the combined R11.10 source package ZIP
+        description: Repository path of the combined R11.11 source package ZIP
         required: true
-        default: CopyACGN-R11.10-Anime-Search-Regression-Fix.zip
+        default: CopyACGN-R11.11-Zip-Validation-Fix.zip
         type: string
       commit_changes:
         description: Commit and push source changes only after every validation stage passes
@@ -20,12 +20,12 @@ permissions:
   actions: read
 
 concurrency:
-  group: copyacgn-r11.10-${{ github.ref }}
+  group: copyacgn-r11.11-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   apply-build-test:
-    name: Apply R10.2 + R11.7 + R11.8 + R11.9 + R11.10, build and Android API 37 tests
+    name: Apply R10.2 + R11.7 + R11.8 + R11.9 + R11.10 source, build and Android API 37 tests
     runs-on: ubuntu-latest
     timeout-minutes: 180
 
@@ -44,14 +44,14 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Validate and safely extract the combined R11.10 ZIP
+      - name: Validate and safely extract the combined R11.11 ZIP (including explicit directories)
         id: package
         shell: bash
         env:
           ZIP_PATH: ${{ inputs.zip_path }}
         run: |
           set -euo pipefail
-          python3 - "$ZIP_PATH" "$RUNNER_TEMP/copyacgn-r11.10-package" <<'PY'
+          python3 - "$ZIP_PATH" "$RUNNER_TEMP/copyacgn-r11.11-package" <<'PY'
           import shutil, stat, sys, zipfile
           from pathlib import Path, PurePosixPath
 
@@ -78,24 +78,37 @@ jobs:
           with zipfile.ZipFile(archive_path) as archive:
               infos = archive.infolist()
               if not infos or len(infos) > 250:
-                  raise SystemExit("R11.10 ZIP is empty or contains too many entries.")
+                  raise SystemExit("R11.11 ZIP is empty or contains too many entries.")
               bad_member = archive.testzip()
               if bad_member is not None:
                   raise SystemExit(f"Corrupt ZIP entry: {bad_member}")
               for info in infos:
                   name = info.filename
                   normalized = name.replace("\\", "/")
-                  parts = PurePosixPath(normalized).parts
                   mode = (info.external_attr >> 16) & 0o170000
-                  if (not name or info.is_dir() or "\\" in name or normalized.startswith("/")
+                  is_directory = info.is_dir() or mode == stat.S_IFDIR
+                  # ZIPs commonly contain explicit entries such as "r11/".
+                  # Validate the directory path without treating its trailing slash
+                  # as an empty path component; still reject repeated separators.
+                  if is_directory:
+                      if normalized.endswith("//"):
+                          raise SystemExit(f"Unsafe ZIP directory path: {name!r}")
+                      path_name = normalized[:-1] if normalized.endswith("/") else normalized
+                  else:
+                      path_name = normalized
+                  parts = PurePosixPath(path_name).parts
+                  if (not name or "\\" in name or normalized.startswith("/")
                           or "\n" in name or "\r" in name or not parts or ":" in parts[0]
-                          or normalized != "/".join(parts)):
+                          or path_name != "/".join(parts)):
                       raise SystemExit(f"Unsafe ZIP entry path: {name!r}")
                   if any(part in ("", ".", "..") for part in parts) or parts[0].casefold() == ".git":
                       raise SystemExit(f"Unsafe ZIP path component: {name!r}")
-                  if mode not in (0, stat.S_IFREG):
-                      raise SystemExit(f"Only regular files are allowed in the ZIP: {name!r}")
-                  key = normalized.casefold()
+                  expected_mode = stat.S_IFDIR if is_directory else stat.S_IFREG
+                  if mode not in (0, expected_mode):
+                      raise SystemExit(f"Non-regular ZIP entry is not allowed: {name!r}")
+                  if is_directory and info.file_size != 0:
+                      raise SystemExit(f"ZIP directory entry must be empty: {name!r}")
+                  key = "/".join(parts).casefold()
                   if key in seen:
                       raise SystemExit(f"Duplicate or case-colliding ZIP path: {name!r}")
                   seen.add(key)
@@ -103,15 +116,22 @@ jobs:
                       raise SystemExit(f"ZIP entry exceeds 20 MiB: {name!r}")
                   total += info.file_size
                   if total > 100 * 1024 * 1024:
-                      raise SystemExit("Expanded R11.10 ZIP exceeds 100 MiB.")
+                      raise SystemExit("Expanded R11.11 ZIP exceeds 100 MiB.")
               if "apply_r11_10.py" not in seen:
-                  raise SystemExit("R11.10 ZIP is missing apply_r11_10.py.")
+                  raise SystemExit("R11.11 ZIP is missing apply_r11_10.py.")
               for info in infos:
-                  destination = target.joinpath(*PurePosixPath(info.filename).parts)
+                  normalized = info.filename.replace("\\", "/")
+                  mode = (info.external_attr >> 16) & 0o170000
+                  is_directory = info.is_dir() or mode == stat.S_IFDIR
+                  path_name = normalized[:-1] if is_directory and normalized.endswith("/") else normalized
+                  destination = target.joinpath(*PurePosixPath(path_name).parts)
+                  if is_directory:
+                      destination.mkdir(parents=True, exist_ok=True)
+                      continue
                   destination.parent.mkdir(parents=True, exist_ok=True)
                   with archive.open(info) as source, destination.open("wb") as output:
                       shutil.copyfileobj(source, output)
-          print(f"Validated and extracted {len(seen)} R11.10 package files.")
+          print(f"Validated and extracted {len(seen)} R11.11 package entries.")
           PY
 
       - name: Apply the complete R10.2 -> R11.7 -> R11.8 -> R11.9 -> R11.10 source chain
@@ -120,7 +140,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p ci-artifacts
-          PACKAGE_DIR="$RUNNER_TEMP/copyacgn-r11.10-package"
+          PACKAGE_DIR="$RUNNER_TEMP/copyacgn-r11.11-package"
           python3 -m py_compile "$PACKAGE_DIR/r11.7/repair_r11.py" "$PACKAGE_DIR/apply_r11_8.py" "$PACKAGE_DIR/apply_r11_9.py" "$PACKAGE_DIR/apply_r11_10.py"
           python3 "$PACKAGE_DIR/apply_r11_10.py" --repo "$GITHUB_WORKSPACE" \
             2>&1 | tee ci-artifacts/r11.10-apply.log
@@ -243,13 +263,13 @@ jobs:
           fi
           git diff --cached --check
           if git diff --cached --quiet; then
-            echo "No staged R11.10 source changes to commit."
+            echo "No staged R11.11 source changes to commit."
             exit 0
           fi
-          git commit -m "Apply R11.10 anime-search regression test fixes"
+          git commit -m "Apply R11.10 anime-search regression test fixes (R11.11 ZIP validation)"
           git push origin "HEAD:${GITHUB_REF_NAME}"
 
-      - name: Write R11.10 execution report
+      - name: Write R11.11 ZIP validation execution report
         if: always()
         shell: bash
         env:
@@ -260,7 +280,7 @@ jobs:
           set -euo pipefail
           mkdir -p ci-artifacts
           {
-            echo "# CopyACGN R11.10 Actions execution report"
+            echo "# CopyACGN R11.11 Actions execution report"
             echo
             echo "- Repository: ${GITHUB_REPOSITORY}"
             echo "- Branch: ${GITHUB_REF_NAME}"
@@ -270,32 +290,32 @@ jobs:
             echo "- API 37 emulator regression: ${EMULATOR_OUTCOME:-not-run}"
             echo "- Commit/push step: ${COMMIT_OUTCOME:-not-run}"
             echo
-            echo "R11.10 applies the complete R10.2 -> R11.7 -> R11.8 -> R11.9 chain, then fixes the anime-search regression test fixtures and adds a genuine-network-outage regression assertion."
+            echo "R11.11 fixes safe extraction of legitimate ZIP directory entries; it then applies the unchanged R11.10 source payload, including the complete R10.2 -> R11.7 -> R11.8 -> R11.9 -> R11.10 source chain."
             echo "Anime-only fuzzy matching remains anime-specific. Ktor normalizes the Sakura search path /u/ to /u; tests now mirror this behavior. Local fuzzy-search tests use consistent ContentId fixtures, typed routing tests account for catalog warm-up, and real network failures must remain errors."
             echo "A confirmed empty anime search is presented as no results. Actual network, authorization, rate-limit and malformed-response errors remain errors."
             if [ "${COMMIT_OUTCOME:-}" = "failure" ]; then
               echo "The repository token or branch policy did not permit the push. Review the source-patch and logs artifacts; no push success is claimed."
             fi
             if [ "${BUILD_OUTCOME:-}" != "success" ] || [ "${EMULATOR_OUTCOME:-}" != "success" ]; then
-              echo "One or more validation stages did not pass. Review the artifacts; no successful R11.10 test claim is made."
+              echo "The ZIP validator fix does not imply source tests pass. Review artifacts for the R11.10 source test, Android build, and emulator outcomes."
             fi
-          } > ci-artifacts/R11.10-ACTIONS-REPORT.md
+          } > ci-artifacts/R11.11-ACTIONS-REPORT.md
 
-      - name: Upload R11.10 APK
+      - name: Upload R11.11 APK
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: CopyACGN-Android-APK-R11.10
+          name: CopyACGN-Android-APK-R11.11
           path: androidApp/build/outputs/apk/debug/*.apk
           if-no-files-found: warn
           compression-level: 0
           retention-days: 14
 
-      - name: Upload R11.10 source patch, reports and logs
+      - name: Upload R11.11 source patch, reports and logs
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: CopyACGN-R11.10-Reports
+          name: CopyACGN-R11.11-Reports
           path: |
             ci-artifacts/**
             androidApp/build/reports/**
