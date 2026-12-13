@@ -7,7 +7,7 @@ on:
       zip_path:
         description: Repository path of the R11.13 source package ZIP
         required: true
-        default: CopyACGN-R11.13-Retry6-20261213.zip
+        default: CopyACGN-R11.13-Retry7-20261213.zip
         type: string
       commit_changes:
         description: Commit and push source changes only after every validation stage passes
@@ -151,8 +151,10 @@ jobs:
               "androidx.media3.ui.R.id.exo_ffwd",
               "androidx.media3.ui.R.id.exo_ffwd_with_amount",
           )
+          import re
           for control_id in control_ids:
-              if player.count(control_id) != 1:
+              exact_id = re.compile(re.escape(control_id) + r"(?![A-Za-z0-9_])")
+              if len(exact_id.findall(player)) != 1:
                   raise SystemExit(f"Post-apply check failed: missing or duplicate Media3 control binding {control_id}.")
           if "nativePreviousEpisodeButton?.apply" not in player or "nativeNextEpisodeButton?.apply" not in player:
               raise SystemExit("Post-apply check failed: native episode button click handlers are missing.")
