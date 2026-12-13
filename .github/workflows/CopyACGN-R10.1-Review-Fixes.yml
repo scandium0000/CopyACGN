@@ -7,7 +7,7 @@ on:
       zip_path:
         description: Repository path of the R11.13 source package ZIP
         required: true
-        default: CopyACGN-R11.13-Immersive-Search-Player-Fixes.zip
+        default: CopyACGN-R11.13-Retry-20261213.zip
         type: string
       commit_changes:
         description: Commit and push source changes only after every validation stage passes
@@ -73,6 +73,7 @@ jobs:
           shutil.rmtree(target, ignore_errors=True)
           target.mkdir(parents=True, exist_ok=True)
           seen = set()
+          actual_names = set()
           total = 0
           with zipfile.ZipFile(archive_path) as archive:
               infos = archive.infolist()
@@ -96,22 +97,23 @@ jobs:
                       raise SystemExit(f"Only regular files are allowed in R11.13 ZIP: {name!r}")
                   key = normalized.casefold()
                   if key in seen:
-                      raise SystemExit(f"Duplicate ZIP path: {name!r}")
+                      raise SystemExit(f"Duplicate ZIP path (case-insensitive): {name!r}")
                   seen.add(key)
+                  actual_names.add(normalized)
                   if info.file_size > 20 * 1024 * 1024:
                       raise SystemExit(f"ZIP entry exceeds 20 MiB: {name!r}")
                   total += info.file_size
                   if total > 100 * 1024 * 1024:
                       raise SystemExit("Expanded R11.13 ZIP exceeds 100 MiB.")
-              # `seen` stores case-folded ZIP entry names, so normalize the
-              # required names as well. ZIP entry casing itself is preserved
-              # during extraction below.
               required = {
-                  "apply_r11_13.py".casefold(),
-                  "CopyACGN-R11.13-CHANGELOG.md".casefold(),
+                  "apply_r11_13.py",
+                  "CopyACGN-R11.13-CHANGELOG.md",
               }
-              if seen != required:
-                  raise SystemExit(f"Unexpected R11.13 ZIP contents: {sorted(seen)}")
+              if actual_names != required:
+                  raise SystemExit(
+                      "Unexpected R11.13 ZIP contents: "
+                      f"actual={sorted(actual_names)}, expected={sorted(required)}"
+                  )
               for info in infos:
                   destination = target / PurePosixPath(info.filename)
                   destination.parent.mkdir(parents=True, exist_ok=True)
@@ -229,10 +231,8 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if [ ! -s ci-artifacts/r11.13-changed-files.txt ]; then
-            echo "::error::Missing R11.13 changed-file manifest; refusing to stage unrelated files."
-            exit 1
-          fi
+          manifest="ci-artifacts/r11.13-changed-files.txt"
+          test -s "$manifest"
           while IFS= read -r path; do
             [ -n "$path" ] || continue
             case "$path" in
@@ -241,8 +241,9 @@ jobs:
                 exit 1
                 ;;
             esac
-            git add -A -- "$path"
-          done < ci-artifacts/r11.13-changed-files.txt
+            test -f "$path"
+            git add -- "$path"
+          done < "$manifest"
           git diff --cached --check
           if git diff --cached --quiet; then
             echo "No source changes to commit."
