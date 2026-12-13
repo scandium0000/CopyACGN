@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
-name: CopyACGN R11.9 ProfileScreen Compile Fix
+name: CopyACGN R11.10 Anime Search Regression Fix
 
 on:
   workflow_dispatch:
     inputs:
       zip_path:
-        description: Repository path of the combined R11.9 source package ZIP
+        description: Repository path of the combined R11.10 source package ZIP
         required: true
-        default: CopyACGN-R11.9-ProfileScreen-Compile-Fix.zip
+        default: CopyACGN-R11.10-Anime-Search-Regression-Fix.zip
         type: string
       commit_changes:
         description: Commit and push source changes only after every validation stage passes
@@ -20,12 +20,12 @@ permissions:
   actions: read
 
 concurrency:
-  group: copyacgn-r11.9-${{ github.ref }}
+  group: copyacgn-r11.10-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   apply-build-test:
-    name: Apply R10.2 + R11.7 + R11.8 + R11.9, build and Android API 37 tests
+    name: Apply R10.2 + R11.7 + R11.8 + R11.9 + R11.10, build and Android API 37 tests
     runs-on: ubuntu-latest
     timeout-minutes: 180
 
@@ -44,14 +44,14 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Validate and safely extract the combined R11.9 ZIP
+      - name: Validate and safely extract the combined R11.10 ZIP
         id: package
         shell: bash
         env:
           ZIP_PATH: ${{ inputs.zip_path }}
         run: |
           set -euo pipefail
-          python3 - "$ZIP_PATH" "$RUNNER_TEMP/copyacgn-r11.9-package" <<'PY'
+          python3 - "$ZIP_PATH" "$RUNNER_TEMP/copyacgn-r11.10-package" <<'PY'
           import shutil, stat, sys, zipfile
           from pathlib import Path, PurePosixPath
 
@@ -78,7 +78,7 @@ jobs:
           with zipfile.ZipFile(archive_path) as archive:
               infos = archive.infolist()
               if not infos or len(infos) > 250:
-                  raise SystemExit("R11.9 ZIP is empty or contains too many entries.")
+                  raise SystemExit("R11.10 ZIP is empty or contains too many entries.")
               bad_member = archive.testzip()
               if bad_member is not None:
                   raise SystemExit(f"Corrupt ZIP entry: {bad_member}")
@@ -103,27 +103,27 @@ jobs:
                       raise SystemExit(f"ZIP entry exceeds 20 MiB: {name!r}")
                   total += info.file_size
                   if total > 100 * 1024 * 1024:
-                      raise SystemExit("Expanded R11.9 ZIP exceeds 100 MiB.")
-              if "apply_r11_9.py" not in seen:
-                  raise SystemExit("R11.9 ZIP is missing apply_r11_9.py.")
+                      raise SystemExit("Expanded R11.10 ZIP exceeds 100 MiB.")
+              if "apply_r11_10.py" not in seen:
+                  raise SystemExit("R11.10 ZIP is missing apply_r11_10.py.")
               for info in infos:
                   destination = target.joinpath(*PurePosixPath(info.filename).parts)
                   destination.parent.mkdir(parents=True, exist_ok=True)
                   with archive.open(info) as source, destination.open("wb") as output:
                       shutil.copyfileobj(source, output)
-          print(f"Validated and extracted {len(seen)} R11.9 package files.")
+          print(f"Validated and extracted {len(seen)} R11.10 package files.")
           PY
 
-      - name: Apply the complete R10.2 -> R11.7 -> R11.8 -> R11.9 source chain
+      - name: Apply the complete R10.2 -> R11.7 -> R11.8 -> R11.9 -> R11.10 source chain
         id: apply
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p ci-artifacts
-          PACKAGE_DIR="$RUNNER_TEMP/copyacgn-r11.9-package"
-          python3 -m py_compile "$PACKAGE_DIR/apply_r11_8.py" "$PACKAGE_DIR/apply_r11_9.py"
-          python3 "$PACKAGE_DIR/apply_r11_9.py" --repo "$GITHUB_WORKSPACE" \
-            2>&1 | tee ci-artifacts/r11.9-apply.log
+          PACKAGE_DIR="$RUNNER_TEMP/copyacgn-r11.10-package"
+          python3 -m py_compile "$PACKAGE_DIR/r11.7/repair_r11.py" "$PACKAGE_DIR/apply_r11_8.py" "$PACKAGE_DIR/apply_r11_9.py" "$PACKAGE_DIR/apply_r11_10.py"
+          python3 "$PACKAGE_DIR/apply_r11_10.py" --repo "$GITHUB_WORKSPACE" \
+            2>&1 | tee ci-artifacts/r11.10-apply.log
           git diff --check
           test -s ci-artifacts/r11-changed-files.txt
           echo "Applied files: $(wc -l < ci-artifacts/r11-changed-files.txt)"
@@ -151,7 +151,7 @@ jobs:
             :shared:allTests \
             :androidApp:testDebugUnitTest \
             :androidApp:assembleDebug \
-            2>&1 | tee ci-artifacts/r11.9-build-and-unit-tests.log
+            2>&1 | tee ci-artifacts/r11.10-build-and-unit-tests.log
 
       - name: Enable KVM
         if: success()
@@ -190,15 +190,15 @@ jobs:
             set -euo pipefail
             mkdir -p "$CI_ARTIFACTS"
             bash .github/scripts/run-android-smoke-tests.sh \
-              2>&1 | tee "$CI_ARTIFACTS/r11.9-android-api37-emulator.log"
+              2>&1 | tee "$CI_ARTIFACTS/r11.10-android-api37-emulator.log"
 
-      - name: Package exact R11.9 source changes for review
+      - name: Package exact R11.10 source changes for review
         if: always()
         shell: bash
         run: |
           set -euo pipefail
           if [ -f ci-artifacts/r11-changed-files.txt ]; then
-            stage="$RUNNER_TEMP/r11.9-source-patch"
+            stage="$RUNNER_TEMP/r11.10-source-patch"
             mkdir -p "$stage"
             while IFS= read -r path; do
               [ -n "$path" ] || continue
@@ -212,10 +212,10 @@ jobs:
               mkdir -p "$stage/$(dirname "$path")"
               cp -- "$path" "$stage/$path"
             done < ci-artifacts/r11-changed-files.txt
-            (cd "$stage" && zip -qr "$GITHUB_WORKSPACE/ci-artifacts/CopyACGN-R11.9-Source-Patch.zip" .)
+            (cd "$stage" && zip -qr "$GITHUB_WORKSPACE/ci-artifacts/CopyACGN-R11.10-Source-Patch.zip" .)
           fi
 
-      - name: Commit and push verified R11.9 source changes only
+      - name: Commit and push verified R11.10 source changes only
         id: commit
         if: success() && inputs.commit_changes
         continue-on-error: true
@@ -243,13 +243,13 @@ jobs:
           fi
           git diff --cached --check
           if git diff --cached --quiet; then
-            echo "No staged R11.9 source changes to commit."
+            echo "No staged R11.10 source changes to commit."
             exit 0
           fi
-          git commit -m "Apply R11.9 ProfileScreen compile fix (preserve anime search fixes)"
+          git commit -m "Apply R11.10 anime-search regression test fixes"
           git push origin "HEAD:${GITHUB_REF_NAME}"
 
-      - name: Write R11.9 execution report
+      - name: Write R11.10 execution report
         if: always()
         shell: bash
         env:
@@ -260,7 +260,7 @@ jobs:
           set -euo pipefail
           mkdir -p ci-artifacts
           {
-            echo "# CopyACGN R11.9 Actions execution report"
+            echo "# CopyACGN R11.10 Actions execution report"
             echo
             echo "- Repository: ${GITHUB_REPOSITORY}"
             echo "- Branch: ${GITHUB_REF_NAME}"
@@ -270,32 +270,32 @@ jobs:
             echo "- API 37 emulator regression: ${EMULATOR_OUTCOME:-not-run}"
             echo "- Commit/push step: ${COMMIT_OUTCOME:-not-run}"
             echo
-            echo "R11.9 applies the R10.2 source overlay, R11 data/playback patch, R11.7 patcher correction, R11.8 anime-search changes, and R11.9 ProfileScreen common-source compile fix in one ordered package and one workflow."
-            echo "Anime-only fuzzy matching remains unchanged. R11.9 fixes ProfileScreen: rememberSaveable uses androidx.compose.runtime.saveable, and unavailable extended icons are replaced with text arrows; recent-browse behavior is preserved."
+            echo "R11.10 applies the complete R10.2 -> R11.7 -> R11.8 -> R11.9 chain, then fixes the anime-search regression test fixtures and adds a genuine-network-outage regression assertion."
+            echo "Anime-only fuzzy matching remains anime-specific. Ktor normalizes the Sakura search path /u/ to /u; tests now mirror this behavior. Local fuzzy-search tests use consistent ContentId fixtures, typed routing tests account for catalog warm-up, and real network failures must remain errors."
             echo "A confirmed empty anime search is presented as no results. Actual network, authorization, rate-limit and malformed-response errors remain errors."
             if [ "${COMMIT_OUTCOME:-}" = "failure" ]; then
               echo "The repository token or branch policy did not permit the push. Review the source-patch and logs artifacts; no push success is claimed."
             fi
             if [ "${BUILD_OUTCOME:-}" != "success" ] || [ "${EMULATOR_OUTCOME:-}" != "success" ]; then
-              echo "One or more validation stages did not pass. Review the artifacts; no successful R11.9 test claim is made."
+              echo "One or more validation stages did not pass. Review the artifacts; no successful R11.10 test claim is made."
             fi
-          } > ci-artifacts/R11.9-ACTIONS-REPORT.md
+          } > ci-artifacts/R11.10-ACTIONS-REPORT.md
 
-      - name: Upload R11.9 APK
+      - name: Upload R11.10 APK
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: CopyACGN-Android-APK-R11.9
+          name: CopyACGN-Android-APK-R11.10
           path: androidApp/build/outputs/apk/debug/*.apk
           if-no-files-found: warn
           compression-level: 0
           retention-days: 14
 
-      - name: Upload R11.9 source patch, reports and logs
+      - name: Upload R11.10 source patch, reports and logs
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: CopyACGN-R11.9-Reports
+          name: CopyACGN-R11.10-Reports
           path: |
             ci-artifacts/**
             androidApp/build/reports/**
