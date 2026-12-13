@@ -7,7 +7,7 @@ on:
       zip_path:
         description: Repository path of the R11.13 source package ZIP
         required: true
-        default: CopyACGN-R11.13-Retry2-20261213.zip
+        default: CopyACGN-R11.13-Retry5-20261213.zip
         type: string
       commit_changes:
         description: Commit and push source changes only after every validation stage passes
@@ -132,6 +132,18 @@ jobs:
           python3 -m py_compile "$PACKAGE_DIR/apply_r11_13.py"
           python3 "$PACKAGE_DIR/apply_r11_13.py" --repo "$GITHUB_WORKSPACE" \
             2>&1 | tee ci-artifacts/r11.13-apply.log
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("shared/src/commonMain/kotlin/com/copyacgn/data/provider/BuiltInProvider.kt")
+          source = path.read_text(encoding="utf-8")
+          marker = "if (sourceId == AnimeSourceCatalog.BANGUMI_ID) return remotePage"
+          scan = "loadLocalAnimeCatalog(sourceId, source)"
+          if source.count(marker) != 1:
+              raise SystemExit("Post-apply check failed: expected exactly one Bangumi native-search guard.")
+          if scan not in source or source.index(marker) > source.index(scan):
+              raise SystemExit("Post-apply check failed: Bangumi guard must precede local catalog scanning.")
+          print("Verified Bangumi native search bypasses local catalog scanning.")
+          PY
           git diff --check
           test -s ci-artifacts/r11.13-changed-files.txt
           echo "Applied files: $(wc -l < ci-artifacts/r11.13-changed-files.txt)"
@@ -268,6 +280,10 @@ jobs:
           name: CopyACGN-R11.13-Reports
           path: |
             ci-artifacts/**
+            shared/build/reports/tests/**
+            shared/build/test-results/**
+            androidApp/build/reports/tests/**
+            androidApp/build/test-results/**
             ${{ runner.temp }}/copyacgn-r11.13-package/CopyACGN-R11.13-CHANGELOG.md
           if-no-files-found: warn
           retention-days: 30
