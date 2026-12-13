@@ -103,9 +103,12 @@ jobs:
                   total += info.file_size
                   if total > 100 * 1024 * 1024:
                       raise SystemExit("Expanded R11.13 ZIP exceeds 100 MiB.")
+              # `seen` stores case-folded ZIP entry names, so normalize the
+              # required names as well. ZIP entry casing itself is preserved
+              # during extraction below.
               required = {
-                  "apply_r11_13.py",
-                  "CopyACGN-R11.13-CHANGELOG.md",
+                  "apply_r11_13.py".casefold(),
+                  "CopyACGN-R11.13-CHANGELOG.md".casefold(),
               }
               if seen != required:
                   raise SystemExit(f"Unexpected R11.13 ZIP contents: {sorted(seen)}")
@@ -226,7 +229,20 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add --all
+          if [ ! -s ci-artifacts/r11.13-changed-files.txt ]; then
+            echo "::error::Missing R11.13 changed-file manifest; refusing to stage unrelated files."
+            exit 1
+          fi
+          while IFS= read -r path; do
+            [ -n "$path" ] || continue
+            case "$path" in
+              /*|../*|*/../*|*/..)
+                echo "::error::Unsafe path in R11.13 changed-file manifest: $path"
+                exit 1
+                ;;
+            esac
+            git add -A -- "$path"
+          done < ci-artifacts/r11.13-changed-files.txt
           git diff --cached --check
           if git diff --cached --quiet; then
             echo "No source changes to commit."
