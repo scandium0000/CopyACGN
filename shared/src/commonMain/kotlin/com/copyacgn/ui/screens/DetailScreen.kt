@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import com.copyacgn.domain.model.Chapter
 import com.copyacgn.domain.model.ChapterId
 import com.copyacgn.domain.model.ContentId
+import com.copyacgn.domain.model.ContentOrigin
 import com.copyacgn.domain.model.ContentStructure
 import com.copyacgn.domain.model.ContentType
 import com.copyacgn.domain.model.DetailDownloadSelection
@@ -171,7 +172,7 @@ fun DetailScreen(
         },
     ) { padding ->
         when {
-            state.isDetailLoading -> LoadingState(Modifier.padding(padding))
+            state.isDetailLoading && detail == null -> LoadingState(Modifier.padding(padding))
             detail == null -> Column(modifier = Modifier.fillMaxSize().padding(padding)) {
                 state.errorMessage?.let { ErrorBanner(message = it, onRetry = onRetry) }
                 Text(
@@ -243,6 +244,22 @@ private fun DetailContent(
     val animePlaybackTarget = animeStructure?.let { resolveAnimeResumeTarget(it, state.progress[work.id]) }
     val workProgress = state.progress[work.id]
     val animeProgress = workProgress?.payload as? ProgressPayload.Anime
+    val preferredDownloadedTask = when {
+        animePlaybackTarget != null -> state.downloadTasks.firstOrNull { task ->
+            task.contentId == work.id.value && task.contentType == DownloadContentType.ANIME &&
+                task.itemId == animePlaybackTarget.episode.id.value &&
+                task.groupId.orEmpty() == animePlaybackTarget.line.id.value &&
+                task.status == DownloadStatus.COMPLETED && !task.outputPath.isNullOrBlank()
+        }
+        readingTarget != null -> state.downloadTasks.firstOrNull { task ->
+            task.contentId == work.id.value && task.itemId == readingTarget.sectionId &&
+                task.status == DownloadStatus.COMPLETED && !task.outputPath.isNullOrBlank()
+        }
+        else -> null
+    } ?: state.downloadTasks.firstOrNull { task ->
+        work.origin == ContentOrigin.LOCAL && task.contentId == work.id.value &&
+            task.status == DownloadStatus.COMPLETED && !task.outputPath.isNullOrBlank()
+    }
     var reverseOrder by rememberSaveable(work.id.value) { mutableStateOf(false) }
     var descriptionExpanded by rememberSaveable(work.id.value) { mutableStateOf(false) }
     val downloadableChapters = when (val structure = detail.structure) {
@@ -362,22 +379,27 @@ private fun DetailContent(
                 }
                 Button(
                     onClick = {
-                        if (animeStructure != null) {
-                            animePlaybackTarget?.let { target ->
-                                onOpenEpisode(work.id, target.episode, target.line)
+                        val openedLocally = preferredDownloadedTask?.outputPath?.let(onOpenDownloadedFile) == true
+                        if (!openedLocally) {
+                            if (animeStructure != null) {
+                                animePlaybackTarget?.let { target ->
+                                    onOpenEpisode(work.id, target.episode, target.line)
+                                }
+                            } else {
+                                readingTarget?.let { onOpenReading(it.type, it.sectionId) }
                             }
-                        } else {
-                            readingTarget?.let { onOpenReading(it.type, it.sectionId) }
                         }
                     },
                     modifier = Modifier.weight(1.1f),
-                    enabled = if (animeStructure != null) animePlaybackTarget != null else readingTarget != null,
+                    enabled = preferredDownloadedTask != null ||
+                        if (animeStructure != null) animePlaybackTarget != null else readingTarget != null,
                 ) {
                     Icon(Icons.Rounded.PlayArrow, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
                     Text(
                         displaySourceText(
                             when {
+                                preferredDownloadedTask != null -> if (animeStructure != null) "打开已下载视频" else "打开离线内容"
                                 animeStructure != null && animePlaybackTarget != null -> "播放视频"
                                 animeStructure != null -> "暂无可播放剧集"
                                 else -> readingTarget?.label ?: "暂无可读内容"
@@ -826,10 +848,22 @@ private fun findSectionDownloadTask(
     itemId: String,
     groupId: String?,
     itemTitle: String,
-): DownloadTask? = tasks.firstOrNull { task ->
-    if (task.contentId != contentId) false
-    else if (task.itemId != null) task.itemId == itemId && task.groupId.orEmpty() == groupId.orEmpty()
-    else task.contentTitle.endsWith(" - $itemTitle")
+): DownloadTask? {
+    val matches = tasks.filter { task ->
+        if (task.contentId != contentId) false
+        else if (task.itemId != null) task.itemId == itemId && task.groupId.orEmpty() == groupId.orEmpty()
+        else task.contentTitle.endsWith(" - $itemTitle")
+    }
+    return matches.maxWithOrNull(
+        compareBy<DownloadTask> {
+            it.status == DownloadStatus.COMPLETED && !it.outputPath.isNullOrBlank()
+        }.thenBy {
+            it.status in setOf(
+                DownloadStatus.QUEUED, DownloadStatus.PREPARING, DownloadStatus.DOWNLOADING,
+                DownloadStatus.PAUSED, DownloadStatus.PACKAGING, DownloadStatus.VERIFYING,
+            )
+        }.thenBy { it.updatedAtEpochMs },
+    )
 }
 
 private fun DownloadTask?.isDownloadedFileReady(): Boolean = this?.let {

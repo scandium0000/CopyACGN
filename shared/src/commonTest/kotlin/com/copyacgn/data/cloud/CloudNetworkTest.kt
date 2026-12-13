@@ -35,6 +35,20 @@ class CloudNetworkTest {
         assertEquals("parsed", result)
         assertEquals("text/html,application/xhtml+xml", accept)
     }
+    @Test fun explicitlyAllowedBlankHtmlResponseIsParsedAsAnEmptySearchResult() = runTest {
+        val engine = MockEngine { respond("", headers = headersOf(HttpHeaders.ContentType, "text/html")) }
+        val network = CloudNetwork(HttpClient(engine), NodeHealthTracker({ 0L })) { 0L }
+        val result = network.getHtml(
+            channel = CloudChannel("blank-search", listOf(first)),
+            path = "/u/",
+            allowBlankResponse = true,
+        ) { body ->
+            assertTrue(body.isBlank())
+            emptyList<String>()
+        }
+        assertTrue(result.isEmpty())
+    }
+
     @Test fun malformedSuccessfulHttpResponseFailsOverAndIsNotMarkedHealthy() = runTest {
         var now = 1_000L
         val health = NodeHealthTracker({ now })

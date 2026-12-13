@@ -34,11 +34,13 @@ class YinghuaProviderTest {
             assertNull(request.headers[HttpHeaders.Cookie])
             val body = when (path) {
                 "/" -> YinghuaFixtures.catalog
-                "/u" -> if (request.url.parameters["wd"] == "无结果") {
-                    YinghuaFixtures.emptySearch
-                } else {
-                    assertEquals("柯南", request.url.parameters["wd"])
-                    YinghuaFixtures.search
+                "/u" -> when (request.url.parameters["wd"]) {
+                    "无结果" -> YinghuaFixtures.emptySearch
+                    "空白" -> ""
+                    else -> {
+                        assertEquals("柯南", request.url.parameters["wd"])
+                        YinghuaFixtures.search
+                    }
                 }
                 "/p/71106" -> YinghuaFixtures.detail
                 else -> error("Unexpected test path: ${request.url.encodedPath}")
@@ -61,6 +63,7 @@ class YinghuaProviderTest {
         assertEquals(listOf("yinghua:anime:64368"), search.items.map { it.id.value })
         assertNull(search.nextCursor)
         assertTrue(provider.search("无结果").items.isEmpty())
+        assertTrue(provider.search("空白").items.isEmpty())
 
         val detail = provider.workDetail(ContentId("yinghua:anime:71106"))
         assertEquals("诡异降临：我成了移动庇护所", detail.summary.title)
@@ -68,7 +71,7 @@ class YinghuaProviderTest {
         assertEquals(listOf(1, 2), structure.seasons.map { it.number })
         assertEquals(listOf("yinghua:71106:1:1", "yinghua:71106:1:2", "yinghua:71106:2:1"), structure.episodes.map { it.id.value })
         assertEquals(structure, provider.contentStructure(detail.summary.id))
-        assertEquals(listOf("/", "/u", "/u", "/p/71106", "/p/71106"), requests)
+        assertEquals(listOf("/", "/u", "/u", "/u", "/p/71106", "/p/71106"), requests)
         provider.close()
     }
 

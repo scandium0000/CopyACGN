@@ -45,6 +45,25 @@ class AndroidUserDataStoreSmokeTest {
         assertEquals(progress, store.progressRepository.get(contentId))
         assertTrue(context.getDatabasePath("copyacgn-user-data.db").isFile)
 
+        store.saveAnimeEpisodeProgressFromPlayer(
+            contentId = contentId.value,
+            seasonId = "r11-season",
+            episodeId = "r11-episode-8",
+            positionMs = 480_000L,
+            durationMs = 1_200_000L,
+            completed = false,
+        )
+        // Flush the app-owned IO queue through a subsequent database read.
+        var episodeProgress = store.getAnimeEpisodeProgress(contentId.value, "r11-season", "r11-episode-8")
+        repeat(20) {
+            if (episodeProgress == null) {
+                kotlinx.coroutines.delay(25L)
+                episodeProgress = store.getAnimeEpisodeProgress(contentId.value, "r11-season", "r11-episode-8")
+            }
+        }
+        assertEquals(480_000L, episodeProgress?.positionMs)
+        assertEquals(1_200_000L, episodeProgress?.durationMs)
+
         store.progressRepository.clear(contentId)
         store.browseHistoryRepository.remove(contentId)
         store.libraryRepository.remove(contentId)

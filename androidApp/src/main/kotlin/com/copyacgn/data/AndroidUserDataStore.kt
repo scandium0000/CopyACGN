@@ -26,6 +26,13 @@ import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
+internal data class AnimeEpisodeProgressRecord(
+    val positionMs: Long,
+    val durationMs: Long?,
+    val completed: Boolean,
+    val updatedAtEpochMs: Long,
+)
+
 /** Android's durable user-data database. Legacy Settings values are retained after migration. */
 internal class AndroidUserDataStore private constructor(context: Context) {
     private val database = CopyAcgnUserDatabase(context.applicationContext, Settings())
@@ -39,6 +46,49 @@ internal class AndroidUserDataStore private constructor(context: Context) {
         persistenceScope.launch { progressRepository.save(progress) }
     }
 
+    suspend fun getAnimeEpisodeProgress(
+        contentId: String,
+        seasonId: String,
+        episodeId: String,
+    ): AnimeEpisodeProgressRecord? = withContext(Dispatchers.IO) {
+        database.readAnimeEpisodeProgress(contentId, seasonId, episodeId)
+    }
+
+    suspend fun saveAnimeEpisodeProgress(
+        contentId: String,
+        seasonId: String,
+        episodeId: String,
+        positionMs: Long,
+        durationMs: Long?,
+        completed: Boolean,
+    ) = withContext(Dispatchers.IO) {
+        database.writeAnimeEpisodeProgress(
+            contentId, seasonId, episodeId, positionMs, durationMs, completed,
+            System.currentTimeMillis().coerceAtLeast(0L),
+        )
+    }
+
+    fun saveAnimeEpisodeProgressFromPlayer(
+        contentId: String,
+        seasonId: String,
+        episodeId: String,
+        positionMs: Long,
+        durationMs: Long?,
+        completed: Boolean,
+    ) {
+        persistenceScope.launch {
+            database.writeAnimeEpisodeProgress(
+                contentId = contentId,
+                seasonId = seasonId,
+                episodeId = episodeId,
+                positionMs = positionMs,
+                durationMs = durationMs,
+                completed = completed,
+                updatedAtEpochMs = System.currentTimeMillis().coerceAtLeast(0L),
+            )
+        }
+    }
+
     companion object {
         @Volatile private var instance: AndroidUserDataStore? = null
         fun get(context: Context): AndroidUserDataStore = instance ?: synchronized(this) {
@@ -50,7 +100,7 @@ internal class AndroidUserDataStore private constructor(context: Context) {
 private class CopyAcgnUserDatabase(
     context: Context,
     private val legacySettings: Settings,
-) : SQLiteOpenHelper(context, "copyacgn-user-data.db", null, 1) {
+) : SQLiteOpenHelper(context, "copyacgn-user-data.db", null, 2) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -58,9 +108,58 @@ private class CopyAcgnUserDatabase(
         db.execSQL("CREATE TABLE browse_history (content_id TEXT PRIMARY KEY NOT NULL, payload TEXT NOT NULL)")
         db.execSQL("CREATE TABLE progress (content_id TEXT PRIMARY KEY NOT NULL, payload TEXT NOT NULL)")
         db.execSQL("CREATE TABLE metadata (name TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)")
+        createAnimeEpisodeProgressTable(db)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) createAnimeEpisodeProgressTable(db)
+    }
+
+    private fun createAnimeEpisodeProgressTable(db: SQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS anime_episode_progress (" +
+                "content_id TEXT NOT NULL, season_id TEXT NOT NULL, episode_id TEXT NOT NULL, " +
+                "position_ms INTEGER NOT NULL, duration_ms INTEGER, completed INTEGER NOT NULL, updated_at_ms INTEGER NOT NULL, " +
+                "PRIMARY KEY(content_id, season_id, episode_id))",
+        )
+    }
+
+    fun readAnimeEpisodeProgress(contentId: String, seasonId: String, episodeId: String): AnimeEpisodeProgressRecord? =
+        readableDatabase.query(
+            "anime_episode_progress",
+            arrayOf("position_ms", "duration_ms", "completed", "updated_at_ms"),
+            "content_id = ? AND season_id = ? AND episode_id = ?",
+            arrayOf(contentId, seasonId, episodeId), null, null, null,
+        ).use { cursor ->
+            if (!cursor.moveToFirst()) null else AnimeEpisodeProgressRecord(
+                positionMs = cursor.getLong(0).coerceAtLeast(0L),
+                durationMs = if (cursor.isNull(1)) null else cursor.getLong(1).takeIf { it > 0L },
+                completed = cursor.getInt(2) != 0,
+                updatedAtEpochMs = cursor.getLong(3).coerceAtLeast(0L),
+            )
+        }
+
+    fun writeAnimeEpisodeProgress(
+        contentId: String,
+        seasonId: String,
+        episodeId: String,
+        positionMs: Long,
+        durationMs: Long?,
+        completed: Boolean,
+        updatedAtEpochMs: Long,
+    ) {
+        require(contentId.isNotBlank() && seasonId.isNotBlank() && episodeId.isNotBlank())
+        val values = ContentValues().apply {
+            put("content_id", contentId)
+            put("season_id", seasonId)
+            put("episode_id", episodeId)
+            put("position_ms", positionMs.coerceAtLeast(0L))
+            if (durationMs == null || durationMs <= 0L) putNull("duration_ms") else put("duration_ms", durationMs)
+            put("completed", if (completed) 1 else 0)
+            put("updated_at_ms", updatedAtEpochMs.coerceAtLeast(0L))
+        }
+        writableDatabase.insertWithOnConflict("anime_episode_progress", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+    }
 
     init { migrateLegacySettings() }
 

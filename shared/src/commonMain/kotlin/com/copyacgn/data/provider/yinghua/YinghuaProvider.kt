@@ -111,7 +111,7 @@ class SakuraCompatibleAnimeProvider private constructor(
         val keyword = query.trim()
         if (keyword.isEmpty()) return Page(emptyList())
         requireFirstPage(request.cursor)
-        val all = get("/u/", mapOf("wd" to keyword)) { html ->
+        val all = get("/u/", mapOf("wd" to keyword), allowBlankResponse = true) { html ->
             YinghuaHtmlParser.parseSummaries(
                 html,
                 allowEmpty = true,
@@ -182,12 +182,13 @@ class SakuraCompatibleAnimeProvider private constructor(
     private suspend fun <T> get(
         path: String,
         parameters: Map<String, String> = emptyMap(),
+        allowBlankResponse: Boolean = false,
         parser: (String) -> T,
     ): T = requestMutex.withLock {
         val waitMs = lastRequestAtMs + MIN_REQUEST_INTERVAL_MS - clock()
         if (lastRequestAtMs != Long.MIN_VALUE && waitMs > 0) delay(waitMs)
         lastRequestAtMs = clock()
-        network.getHtml(channel, path, parameters, parser)
+        network.getHtml(channel, path, parameters, allowBlankResponse, parser)
     }
 
     private fun requireFirstPage(cursor: String?) {

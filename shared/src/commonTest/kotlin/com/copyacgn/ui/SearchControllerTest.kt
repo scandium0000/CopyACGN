@@ -104,6 +104,91 @@ class SearchControllerTest {
     }
 
     @Test
+    fun paginatedAnimeSearchStillMergesLocalFuzzyCandidates() = runTest {
+        val providerId = ProviderId("anime-local-candidate-test")
+        val provider = object : SearchProvider {
+            override val descriptor = ProviderDescriptor(
+                providerId,
+                "Anime local candidate test",
+                setOf(ProviderCapability.SEARCH),
+                setOf(ContentType.ANIME),
+            )
+            override suspend fun search(query: String, request: PageRequest): Page<WorkSummary> =
+                Page(emptyList(), nextCursor = "page-2")
+        }
+        val local = WorkSummary(ContentId("test:anime:one-piece"), ContentType.ANIME, title = "海贼王")
+        val controller = SearchController(
+            scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+            catalogRepository = ProviderCatalogRepository(ProviderRegistry(listOf(provider))),
+            currentProviderId = { providerId },
+            supportedTypes = { provider.descriptor.supportedTypes },
+            initialSelectedType = { ContentType.ANIME },
+            localAnimeCandidates = { listOf(local) },
+        )
+        controller.beginSession()
+        controller.updateQuery("海贼玉")
+        controller.submitSearch()
+        advanceUntilIdle()
+        assertEquals(listOf(local.id), controller.state.value.results.map { it.id })
+        assertEquals("page-2", controller.state.value.nextCursor)
+        assertEquals(null, controller.state.value.errorMessage)
+    }
+
+    @Test
+    fun unfilteredSearchMergesAnimeFuzzyMatchesWithOtherRemoteTypes() = runTest {
+        val providerId = ProviderId("anime-mixed-local-test")
+        val provider = object : SearchProvider {
+            override val descriptor = ProviderDescriptor(
+                providerId,
+                "Mixed local test",
+                setOf(ProviderCapability.SEARCH),
+                setOf(ContentType.ANIME, ContentType.LIGHT_NOVEL),
+            )
+            private val remoteNovel = WorkSummary(ContentId("test:novel:remote"), ContentType.LIGHT_NOVEL, title = "远端轻小说")
+            override suspend fun search(query: String, request: PageRequest): Page<WorkSummary> = Page(listOf(remoteNovel))
+        }
+        val localAnime = WorkSummary(ContentId("test:anime:one-piece"), ContentType.ANIME, title = "海贼王")
+        val controller = SearchController(
+            scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+            catalogRepository = ProviderCatalogRepository(ProviderRegistry(listOf(provider))),
+            currentProviderId = { providerId },
+            supportedTypes = { provider.descriptor.supportedTypes },
+            initialSelectedType = { null },
+            localAnimeCandidates = { listOf(localAnime) },
+        )
+        controller.beginSession()
+        controller.updateQuery("海贼玉")
+        controller.submitSearch()
+        advanceUntilIdle()
+        assertEquals(setOf(localAnime.id, ContentId("test:novel:remote")), controller.state.value.results.map { it.id }.toSet())
+        assertEquals(null, controller.state.value.errorMessage)
+    }
+
+    @Test
+    fun animeNotFoundIsPresentedAsNoMatchesButNotAnOutage() = runTest {
+        val provider = MockProvider(
+            failures = mapOf(MockProvider.Operation.SEARCH to ProviderException.Reason.NOT_FOUND),
+            supportedTypes = setOf(ContentType.ANIME),
+        )
+        val local = WorkSummary(ContentId("test:anime:one-piece"), ContentType.ANIME, title = "海贼王")
+        val controller = SearchController(
+            scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+            catalogRepository = ProviderCatalogRepository(ProviderRegistry(listOf(provider))),
+            currentProviderId = { provider.descriptor.id },
+            supportedTypes = { provider.descriptor.supportedTypes },
+            initialSelectedType = { ContentType.ANIME },
+            localAnimeCandidates = { listOf(local) },
+        )
+        controller.beginSession()
+        controller.updateQuery("海贼玉")
+        controller.submitSearch()
+        advanceUntilIdle()
+        assertEquals(listOf(local.id), controller.state.value.results.map { it.id })
+        assertEquals(null, controller.state.value.errorMessage)
+        assertTrue(controller.state.value.hasSearched)
+    }
+
+    @Test
     fun genuineAnimeSourceOutageRemainsAnError() = runTest {
         val provider = MockProvider(
             failures = mapOf(MockProvider.Operation.SEARCH to ProviderException.Reason.UNAVAILABLE),

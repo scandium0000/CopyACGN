@@ -79,6 +79,12 @@ class OmoFunHtmlParserTest {
     }
 
     @Test
+    fun blankSuccessfulSearchBodyIsAcceptedOnlyWhenEmptySearchIsExplicitlyAllowed() {
+        assertEquals(emptyList(), OmoFunHtmlParser.parseSummaries("", allowEmpty = true))
+        assertFailsWith<ProviderException> { OmoFunHtmlParser.parseSummaries("") }
+    }
+
+    @Test
     fun unrelatedHtmlIsNotAcceptedAsEmptySearchOrDetail() {
         assertFailsWith<ProviderException> {
             OmoFunHtmlParser.parseSummaries("<html><body>security check</body></html>", allowEmpty = true)

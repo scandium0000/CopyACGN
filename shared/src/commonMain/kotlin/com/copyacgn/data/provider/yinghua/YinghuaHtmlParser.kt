@@ -29,7 +29,9 @@ internal object YinghuaHtmlParser {
         sourceId: String = DEFAULT_SOURCE_ID,
         sourceName: String = DEFAULT_SOURCE_NAME,
         baseUri: String = DEFAULT_BASE_URI,
-    ): List<WorkSummary> = parse(html, sourceName, baseUri) { document ->
+    ): List<WorkSummary> {
+        if (html.isBlank() && allowEmpty) return emptyList()
+        return parse(html, sourceName, baseUri) { document ->
         val cards = document.select("article.u-movie")
         val items = cards.mapNotNull { card ->
             val link = card.selectFirst("a[href^=\"/p/\"]") ?: return@mapNotNull null
@@ -63,6 +65,7 @@ internal object YinghuaHtmlParser {
             invalid("$sourceName 目录结构与当前樱花模板不兼容，未解析出有效作品。")
         }
         items
+        }
     }
 
     fun parseDetail(

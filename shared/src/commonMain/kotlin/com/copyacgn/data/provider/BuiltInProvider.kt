@@ -142,7 +142,7 @@ class BuiltInProvider(
                 .filter { it.type == ContentType.ANIME }
                 .distinctBy { it.id }
             if (combined.isNotEmpty()) {
-                localAnimeCatalogCache[sourceId] = AnimeCatalogSnapshot(combined, now)
+                localAnimeCatalogCache[sourceId] = AnimeCatalogSnapshot(combined, now, cached?.expanded == true)
             }
         }
     }
@@ -161,15 +161,24 @@ class BuiltInProvider(
         val keyword = query.trim()
         if (keyword.isEmpty()) return Page(emptyList())
 
-        val remotePage = route(request) { provider, branchRequest -> provider.search(keyword, branchRequest) }
+        val remotePage = try {
+            route(request) { provider, branchRequest -> provider.search(keyword, branchRequest) }
+        } catch (failure: ProviderException) {
+            if ((request.type == ContentType.ANIME || request.type == null) && request.cursor == null &&
+                request.filters.isEmpty() && failure.reason == ProviderException.Reason.NOT_FOUND
+            ) Page(emptyList()) else throw failure
+        }
         // Local fuzzy matching is deliberately anime-only and only runs after a
         // successful first-page search with no active filters. It must never turn
         // a real upstream failure into a successful empty response or bypass filters.
-        if (request.type != ContentType.ANIME || request.cursor != null ||
-            remotePage.nextCursor != null || !request.filters.isEmpty()
-        ) return remotePage
+        if ((request.type != null && request.type != ContentType.ANIME) || request.cursor != null || !request.filters.isEmpty()) {
+            return remotePage
+        }
 
         val sourceId = animeSourceSettings.state.value.sourceId
+        // Bangumi already performs native keyword/relevance search. Scanning its
+        // catalog again is redundant and breaks the selected adapter's request contract.
+        if (sourceId == AnimeSourceCatalog.BANGUMI_ID) return remotePage
         val source = activeAnimeProvider(sourceId)
         val localCandidates = try {
             loadLocalAnimeCatalog(sourceId, source)
@@ -183,7 +192,7 @@ class BuiltInProvider(
         }
         val fuzzyMatches = AnimeLocalSearch.match(keyword, localCandidates, request.limit)
         val merged = (remotePage.items + fuzzyMatches).distinctBy { it.id }.take(request.limit)
-        return Page(merged, nextCursor = null)
+        return Page(merged, nextCursor = remotePage.nextCursor)
     }
 
     private suspend fun loadLocalAnimeCatalog(
@@ -195,7 +204,9 @@ class BuiltInProvider(
                 it.createdAt.elapsedNow() < LOCAL_CATALOG_CACHE_TTL
             }
         }
-        if (cached != null) return cached.items
+        // Home normally warms only 20 items. Do not mistake that preview shelf for the
+        // expanded local search index; build the larger snapshot once on demand.
+        if (cached?.expanded == true) return cached.items
 
         val collected = mutableListOf<WorkSummary>()
         var cursor: String? = null
@@ -217,12 +228,16 @@ class BuiltInProvider(
             val snapshot = (current?.items.orEmpty() + collected)
                 .filter { it.type == ContentType.ANIME }
                 .distinctBy { it.id }
-            localAnimeCatalogCache[sourceId] = AnimeCatalogSnapshot(snapshot, TimeSource.Monotonic.markNow())
+            localAnimeCatalogCache[sourceId] = AnimeCatalogSnapshot(snapshot, TimeSource.Monotonic.markNow(), expanded = true)
             snapshot
         }
     }
 
-    private data class AnimeCatalogSnapshot(val items: List<WorkSummary>, val createdAt: TimeMark)
+    private data class AnimeCatalogSnapshot(
+        val items: List<WorkSummary>,
+        val createdAt: TimeMark,
+        val expanded: Boolean = false,
+    )
 
     override suspend fun workDetail(contentId: ContentId): WorkDetail = when {
         contentId.value.startsWith("copymanga:") -> copyProvider.workDetail(contentId)

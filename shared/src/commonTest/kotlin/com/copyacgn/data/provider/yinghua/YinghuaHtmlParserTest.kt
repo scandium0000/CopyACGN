@@ -25,6 +25,13 @@ class YinghuaHtmlParserTest {
     }
 
     @Test
+    fun blankSuccessfulSearchBodyIsAValidEmptyResultOnlyWhenAllowed() {
+        assertTrue(YinghuaHtmlParser.parseSummaries("", allowEmpty = true).isEmpty())
+        val failure = assertFailsWith<ProviderException> { YinghuaHtmlParser.parseSummaries("") }
+        assertEquals(ProviderException.Reason.INVALID_DATA, failure.reason)
+    }
+
+    @Test
     fun emptySearchIsValidButBrokenCatalogIsNot() {
         assertTrue(YinghuaHtmlParser.parseSummaries(YinghuaFixtures.emptySearch, allowEmpty = true).isEmpty())
         val alternateEmptyState = "<html><body><div class=search-null>很抱歉，未找到您搜索的内容</div></body></html>"

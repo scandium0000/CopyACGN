@@ -11,6 +11,7 @@ import com.copyacgn.domain.provider.PageRequest
 import com.copyacgn.domain.provider.ProviderException
 import com.copyacgn.domain.provider.ProviderFilterOptions
 import com.copyacgn.domain.repository.CatalogRepository
+import com.copyacgn.data.provider.anime.AnimeLocalSearch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -50,6 +51,7 @@ class SearchController(
     private val currentProviderId: () -> ProviderId,
     private val supportedTypes: () -> Set<ContentType>,
     private val initialSelectedType: () -> ContentType?,
+    private val localAnimeCandidates: () -> List<WorkSummary> = { emptyList() },
 ) {
     private val _state = MutableStateFlow(SearchUiState())
     val state: StateFlow<SearchUiState> = _state.asStateFlow()
@@ -213,10 +215,14 @@ class SearchController(
                         ),
                     ),
                 )
+                val localAnimeMatches = if (reset && (effectiveType == ContentType.ANIME || effectiveType == null) && searchFilters.isEmpty()) {
+                    AnimeLocalSearch.match(query, localAnimeCandidates(), PAGE_SIZE)
+                } else emptyList()
+                val mergedPageItems = (page.items + localAnimeMatches).distinctBy { it.id }.take(PAGE_SIZE)
 
                 if (generation == requestGeneration) {
                     _state.update { current ->
-                        val combined = if (reset) page.items else current.results + page.items
+                        val combined = if (reset) mergedPageItems else current.results + page.items
                         current.copy(
                             results = combined.distinctBy { it.id },
                             nextCursor = page.nextCursor,
@@ -233,12 +239,27 @@ class SearchController(
                 throw cancelled
             } catch (failure: Throwable) {
                 if (generation == requestGeneration) {
-                    _state.update {
-                        it.copy(
-                            isLoading = false,
-                            isLoadingMore = false,
-                            errorMessage = failure.toSearchMessage(),
-                        )
+                    val isAnimeNoMatch = (snapshot.selectedType == ContentType.ANIME ||
+                        (snapshot.selectedType == null && ContentType.ANIME in supportedTypes())) &&
+                        failure is ProviderException && failure.reason == ProviderException.Reason.NOT_FOUND
+                    if (isAnimeNoMatch) {
+                        _state.update {
+                            it.copy(
+                                results = AnimeLocalSearch.match(query, localAnimeCandidates(), PAGE_SIZE),
+                                nextCursor = null,
+                                isLoading = false,
+                                isLoadingMore = false,
+                                errorMessage = null,
+                            )
+                        }
+                    } else {
+                        _state.update {
+                            it.copy(
+                                isLoading = false,
+                                isLoadingMore = false,
+                                errorMessage = failure.toSearchMessage(),
+                            )
+                        }
                     }
                 }
             }

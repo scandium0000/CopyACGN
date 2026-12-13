@@ -151,14 +151,18 @@ class CloudNetwork(
         path: String,
         parameters: Map<String, String> = emptyMap(),
         parser: (String) -> T,
-    ): T = getText(channel, path, parameters, "application/json", MAX_METADATA_BYTES, parser)
+    ): T = getText(channel, path, parameters, "application/json", MAX_METADATA_BYTES, parser = parser)
 
     suspend fun <T> getHtml(
         channel: CloudChannel,
         path: String,
         parameters: Map<String, String> = emptyMap(),
+        allowBlankResponse: Boolean = false,
         parser: (String) -> T,
-    ): T = getText(channel, path, parameters, "text/html,application/xhtml+xml", MAX_HTML_BYTES, parser)
+    ): T = getText(
+        channel, path, parameters, "text/html,application/xhtml+xml", MAX_HTML_BYTES,
+        allowBlankResponse = allowBlankResponse, parser = parser,
+    )
 
     /** Fetches a public, metadata-declared HTTPS text resource with strict host and size bounds. */
     suspend fun getExternalText(
@@ -316,6 +320,7 @@ class CloudNetwork(
         parameters: Map<String, String>,
         accept: String,
         maxBytes: Long,
+        allowBlankResponse: Boolean = false,
         parser: (String) -> T,
     ): T {
         require(path.startsWith("/") && !path.startsWith("//")) { "Request path must be absolute and local." }
@@ -356,7 +361,7 @@ class CloudNetwork(
                 }
 
                 val body = readBodyLimited(response, maxBytes)
-                if (body.isBlank()) {
+                if (body.isBlank() && !allowBlankResponse) {
                     throw ProviderException(ProviderException.Reason.UNAVAILABLE, "云端返回了空响应。")
                 }
 

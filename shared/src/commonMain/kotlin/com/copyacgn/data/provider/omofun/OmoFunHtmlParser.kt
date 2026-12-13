@@ -21,8 +21,9 @@ internal object OmoFunHtmlParser {
     private const val SOURCE_ID = "omofun"
     private const val DEFAULT_BASE_URI = "https://omofun.in"
 
-    fun parseSummaries(html: String, allowEmpty: Boolean = false, baseUri: String = DEFAULT_BASE_URI): List<WorkSummary> =
-        parseDocument(html, baseUri) { document ->
+    fun parseSummaries(html: String, allowEmpty: Boolean = false, baseUri: String = DEFAULT_BASE_URI): List<WorkSummary> {
+        if (html.isBlank() && allowEmpty) return emptyList()
+        return parseDocument(html, baseUri) { document ->
             val cards = document.select(".module-card-item.module-item")
             val parsed = cards.mapNotNull { card ->
                 val link = card.selectFirst(".module-card-item-title a[href], a[href*='/vod/detail/']")
@@ -51,6 +52,7 @@ internal object OmoFunHtmlParser {
             if (cards.isNotEmpty() && parsed.isEmpty()) invalid("OmoFun 卡片结构存在，但作品链接或标题无法识别。")
             parsed
         }
+    }
 
     fun parseDetail(html: String, expectedWorkId: String, baseUri: String = DEFAULT_BASE_URI): WorkDetail =
         parseDocument(html, baseUri) { document ->

@@ -72,7 +72,7 @@ class OmoFunProvider(
         val keyword = query.trim()
         if (keyword.isEmpty()) return Page(emptyList())
         requireFirstPage(request.cursor)
-        val items = getHtml("/vod/search.html", mapOf("wd" to keyword)) {
+        val items = getHtml("/vod/search.html", mapOf("wd" to keyword), allowBlankResponse = true) {
             OmoFunHtmlParser.parseSummaries(it, allowEmpty = true, baseUri = SITE_ORIGIN)
         }
         return Page(items.distinctBy(WorkSummary::id).take(request.limit.coerceIn(1, MAX_PAGE_SIZE)))
@@ -104,13 +104,17 @@ class OmoFunProvider(
 
     override fun close() = client.close()
 
-    private suspend fun <T> getHtml(path: String, parameters: Map<String, String> = emptyMap(), parser: (String) -> T): T =
-        requestMutex.withLock {
-            val waitMs = lastRequestAtMs + MIN_REQUEST_INTERVAL_MS - clock()
-            if (lastRequestAtMs != Long.MIN_VALUE && waitMs > 0) delay(waitMs)
-            lastRequestAtMs = clock()
-            network.getHtml(channel, path, parameters, parser)
-        }
+    private suspend fun <T> getHtml(
+        path: String,
+        parameters: Map<String, String> = emptyMap(),
+        allowBlankResponse: Boolean = false,
+        parser: (String) -> T,
+    ): T = requestMutex.withLock {
+        val waitMs = lastRequestAtMs + MIN_REQUEST_INTERVAL_MS - clock()
+        if (lastRequestAtMs != Long.MIN_VALUE && waitMs > 0) delay(waitMs)
+        lastRequestAtMs = clock()
+        network.getHtml(channel, path, parameters, allowBlankResponse, parser)
+    }
 
     private fun requireFirstPage(cursor: String?) {
         if (cursor != null) throw ProviderException(

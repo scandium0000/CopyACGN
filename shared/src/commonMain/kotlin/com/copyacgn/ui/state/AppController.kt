@@ -9,6 +9,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -221,12 +222,16 @@ class AppController(
     )
 
     /** Creates a search controller bound to the currently selected Provider. */
-    fun newSearchController(searchScope: CoroutineScope): SearchController = SearchController(
+    fun newSearchController(
+        searchScope: CoroutineScope,
+        localAnimeCandidates: () -> List<WorkSummary> = { emptyList() },
+    ): SearchController = SearchController(
         scope = searchScope,
         catalogRepository = catalogRepository,
         currentProviderId = { _state.value.currentProviderId },
         supportedTypes = { _state.value.providerSupportedTypes },
         initialSelectedType = { _state.value.selectedType },
+        localAnimeCandidates = localAnimeCandidates,
     )
 
     /** Creates an independent category controller bound to the currently selected Provider. */
@@ -304,10 +309,23 @@ class AppController(
             )
         }
         detailJob = scope.launch {
+            val downloadedTasks = try {
+                downloadTaskRepository?.observeTasks()?.first().orEmpty()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                emptyList()
+            }
+            val localDetail = OfflineDetailMerger.fromDownloads(contentId, downloadedTasks)
+            if (generation == detailGeneration && localDetail != null) {
+                // Show the local index immediately; network details can enrich it afterwards.
+                _state.update { it.copy(detail = localDetail, isDetailLoading = true, errorMessage = null) }
+            }
             runCatching { catalogRepository.workDetail(providerId, contentId) }
-                .onSuccess { detail ->
+                .onSuccess { remoteDetail ->
                     if (generation == detailGeneration) {
-                        _state.update { it.copy(detail = detail, isDetailLoading = false) }
+                        val detail = OfflineDetailMerger.merge(remoteDetail, downloadedTasks)
+                        _state.update { it.copy(detail = detail, isDetailLoading = false, errorMessage = null) }
                         browseHistoryRepository.record(
                             BrowseHistoryEntry(detail.summary, kotlin.time.Clock.System.now().toEpochMilliseconds()),
                         )
@@ -315,7 +333,14 @@ class AppController(
                 }
                 .onFailure { error ->
                     if (error !is CancellationException && generation == detailGeneration) {
-                        setError(error) { it.copy(isDetailLoading = false) }
+                        if (localDetail != null) {
+                            _state.update { it.copy(detail = localDetail, isDetailLoading = false, errorMessage = null) }
+                            browseHistoryRepository.record(
+                                BrowseHistoryEntry(localDetail.summary, kotlin.time.Clock.System.now().toEpochMilliseconds()),
+                            )
+                        } else {
+                            setError(error) { it.copy(isDetailLoading = false) }
+                        }
                     }
                 }
         }

@@ -40,6 +40,7 @@ import com.copyacgn.domain.model.ProgressPayload
 import com.copyacgn.domain.playback.AnimePlaybackPlanner
 import com.copyacgn.domain.playback.AnimePlaybackTarget
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -62,8 +63,8 @@ class AnimeOnlinePlaybackActivity : Activity() {
     private var topBar: View? = null
     private var speedButton: TextView? = null
     private var episodeTitleView: TextView? = null
-    private var previousEpisodeButton: TextView? = null
-    private var nextEpisodeButton: TextView? = null
+    private var nativePreviousEpisodeButton: View? = null
+    private var nativeNextEpisodeButton: View? = null
     private var playbackSession: AnimePlaybackSession? = null
     private var currentEpisodeIndex: Int = 0
     private var currentAttempt: AnimePlaybackAttempt? = null
@@ -82,7 +83,8 @@ class AnimeOnlinePlaybackActivity : Activity() {
     private var destroyed = false
     private val playbackScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    private val progressPreferences by lazy {
+    // Used only once per episode to migrate older SharedPreferences checkpoints into SQLite.
+    private val legacyProgressPreferences by lazy {
         getSharedPreferences(PROGRESS_PREFERENCES, MODE_PRIVATE)
     }
     private val progressHandler = Handler(Looper.getMainLooper())
@@ -107,16 +109,21 @@ class AnimeOnlinePlaybackActivity : Activity() {
         coordinator = session?.coordinator
         playbackSession = session
         currentEpisodeIndex = session?.initialTargetIndex ?: 0
+        // Prevent a fast tap on the native controls from racing the initial SQLite resume read.
+        switchingEpisode = session != null
         val title = session?.title ?: intent.getStringExtra(EXTRA_TITLE)
             .orEmpty().ifBlank { "CopyACGN 在线播放" }
         progressKey = session?.progressKey ?: intent.getStringExtra(EXTRA_PROGRESS_KEY)
             ?.takeIf { it.isNotBlank() && it.length <= 512 && it.none { ch -> ch.code < 0x20 } }
             .orEmpty()
-        baselineResumePositionMs = loadSavedPosition()
+        baselineResumePositionMs = if (session == null && progressKey.isNotBlank()) {
+            legacyProgressPreferences.getLong(progressKey, 0L).coerceAtLeast(0L)
+        } else 0L
         pendingResumePositionMs = baselineResumePositionMs
 
         // Keep the previously stable Activity + PlayerView startup and create DecorView first.
         setContentView(buildPlayerLayout(title))
+        bindNativeEpisodeButtons()
         // V1-B.4.3: synchronize the custom top bar with Media3's initial controller state.
         // Media3 may begin hidden without dispatching a visibility callback.
         // Establish the real initial state after PlayerView is attached.
@@ -132,7 +139,16 @@ class AnimeOnlinePlaybackActivity : Activity() {
         if (intent.getBooleanExtra(EXTRA_SKIP_SOURCE_FOR_TEST, false)) return
 
         if (session != null) {
-            startAttempt(session.initialAttempt)
+            playbackScope.launch {
+                val savedPosition = loadSavedEpisodePosition(session.initialAttempt)
+                if (!destroyed && !isFinishing) {
+                    baselineResumePositionMs = savedPosition
+                    pendingResumePositionMs = savedPosition
+                    switchingEpisode = false
+                    updateEpisodeButtonAvailability()
+                    startAttempt(session.initialAttempt)
+                }
+            }
         } else {
             val legacySource = readLegacySource()
             if (legacySource == null) {
@@ -201,7 +217,11 @@ class AnimeOnlinePlaybackActivity : Activity() {
         val mediaItem = mediaItemBuilder.build()
         val cacheFactory = PlaybackCache.dataSourceFactory(this, httpFactory)
 
-        val exoPlayer = ExoPlayer.Builder(this).build().apply {
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(15_000, 120_000, 1_500, 5_000)
+            .setBackBuffer(60_000, true)
+            .build()
+        val exoPlayer = ExoPlayer.Builder(this).setLoadControl(loadControl).build().apply {
             setSeekBackIncrementMs(SEEK_INCREMENT_MS)
             setSeekForwardIncrementMs(SEEK_INCREMENT_MS)
             setHandleAudioBecomingNoisy(true)
@@ -209,6 +229,7 @@ class AnimeOnlinePlaybackActivity : Activity() {
         }
         player = exoPlayer
         playerView?.player = exoPlayer
+        bindNativeEpisodeButtons()
         exoPlayer.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 if (!isCurrentCallback(attempt)) return
@@ -228,7 +249,7 @@ class AnimeOnlinePlaybackActivity : Activity() {
                 }
                 if (playbackState == Player.STATE_ENDED) {
                     saveWorkLevelProgress(completed = true)
-                    clearSavedPosition()
+                    clearSavedPosition(completed = true)
                 }
             }
         })
@@ -405,8 +426,8 @@ class AnimeOnlinePlaybackActivity : Activity() {
         topBar = null
         speedButton = null
         episodeTitleView = null
-        previousEpisodeButton = null
-        nextEpisodeButton = null
+        nativePreviousEpisodeButton = null
+        nativeNextEpisodeButton = null
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         super.onDestroy()
     }
@@ -465,35 +486,6 @@ class AnimeOnlinePlaybackActivity : Activity() {
                 marginStart = dp(4)
                 marginEnd = dp(4)
             })
-        val previous = TextView(this).apply {
-            text = "上一集"
-            textSize = 12f
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            contentDescription = "上一集"
-            isClickable = true
-            isFocusable = true
-            setPadding(dp(5), 0, dp(5), 0)
-            setOnClickListener { switchEpisode(-1) }
-            visibility = if (playbackSession != null) View.VISIBLE else View.GONE
-        }
-        previousEpisodeButton = previous
-        controls.addView(previous, LinearLayout.LayoutParams(dp(54), dp(48)))
-        val next = TextView(this).apply {
-            text = "下一集"
-            textSize = 12f
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            contentDescription = "下一集"
-            isClickable = true
-            isFocusable = true
-            setPadding(dp(5), 0, dp(5), 0)
-            setOnClickListener { switchEpisode(1) }
-            visibility = if (playbackSession != null) View.VISIBLE else View.GONE
-        }
-        nextEpisodeButton = next
-        controls.addView(next, LinearLayout.LayoutParams(dp(54), dp(48)))
-
         val speed = TextView(this).apply {
             text = "1.0×"
             textSize = 14f
@@ -529,12 +521,33 @@ class AnimeOnlinePlaybackActivity : Activity() {
         popup.show()
     }
 
+    private fun bindNativeEpisodeButtons() {
+        // Media3 supports both simple ImageButtons and styled amount-bearing TextViews.
+        // Resolve the simple IDs first, then fall back to the corresponding amount IDs.
+        // This mirrors PlayerControlView's own compatibility lookup.
+        nativePreviousEpisodeButton =
+            playerView?.findViewById<View>(androidx.media3.ui.R.id.exo_rew)
+                ?: playerView?.findViewById<View>(androidx.media3.ui.R.id.exo_rew_with_amount)
+        nativeNextEpisodeButton =
+            playerView?.findViewById<View>(androidx.media3.ui.R.id.exo_ffwd)
+                ?: playerView?.findViewById<View>(androidx.media3.ui.R.id.exo_ffwd_with_amount)
+        nativePreviousEpisodeButton?.apply {
+            contentDescription = "上一集"
+            setOnClickListener { switchEpisode(-1) }
+        }
+        nativeNextEpisodeButton?.apply {
+            contentDescription = "下一集"
+            setOnClickListener { switchEpisode(1) }
+        }
+        updateEpisodeButtonAvailability()
+    }
+
     private fun updateEpisodeButtonAvailability() {
         val targets = playbackSession?.episodeTargets.orEmpty()
-        previousEpisodeButton?.isEnabled = !switchingEpisode && currentEpisodeIndex > 0
-        nextEpisodeButton?.isEnabled = !switchingEpisode && currentEpisodeIndex < targets.lastIndex
-        previousEpisodeButton?.alpha = if (previousEpisodeButton?.isEnabled == true) 1f else 0.45f
-        nextEpisodeButton?.alpha = if (nextEpisodeButton?.isEnabled == true) 1f else 0.45f
+        nativePreviousEpisodeButton?.isEnabled = playbackSession != null && !switchingEpisode && currentEpisodeIndex > 0
+        nativeNextEpisodeButton?.isEnabled = playbackSession != null && !switchingEpisode && currentEpisodeIndex < targets.lastIndex
+        nativePreviousEpisodeButton?.alpha = if (nativePreviousEpisodeButton?.isEnabled == true) 1f else 0.45f
+        nativeNextEpisodeButton?.alpha = if (nativeNextEpisodeButton?.isEnabled == true) 1f else 0.45f
     }
 
     private fun switchEpisode(delta: Int) {
@@ -562,9 +575,10 @@ class AnimeOnlinePlaybackActivity : Activity() {
                     currentEpisodeIndex = targetIndex
                     val title = target.episode.title.ifBlank { "第 ${target.episode.number ?: targetIndex + 1} 集" }
                     episodeTitleView?.text = "${session.title.substringBeforeLast(" - ")} - $title"
-                    progressKey = "${session.contentId.value}::${target.episode.id.value}"
-                    baselineResumePositionMs = loadSavedPosition()
-                    pendingResumePositionMs = baselineResumePositionMs
+                    progressKey = "${session.contentId.value}::${result.attempt.candidate.episode.id.value}"
+                    val savedPosition = loadSavedEpisodePosition(result.attempt)
+                    baselineResumePositionMs = savedPosition
+                    pendingResumePositionMs = savedPosition
                     switchingEpisode = false
                     updateEpisodeButtonAvailability()
                     previous?.close()
@@ -596,6 +610,14 @@ class AnimeOnlinePlaybackActivity : Activity() {
         val duration = activePlayer?.duration?.takeIf { it != C.TIME_UNSET && it > 0L }
         val position = if (completed) (duration ?: activePlayer?.currentPosition ?: 0L) else activePlayer?.currentPosition ?: 0L
         val safePosition = if (duration != null) position.coerceIn(0L, duration) else position.coerceAtLeast(0L)
+        AndroidUserDataStore.get(applicationContext).saveAnimeEpisodeProgressFromPlayer(
+            contentId = session.contentId.value,
+            seasonId = attempt.candidate.line.id.value,
+            episodeId = attempt.candidate.episode.id.value,
+            positionMs = safePosition,
+            durationMs = duration,
+            completed = completed,
+        )
         AndroidUserDataStore.get(applicationContext).saveProgressFromPlayer(
             ReadingProgress(
                 contentId = session.contentId,
@@ -615,31 +637,99 @@ class AnimeOnlinePlaybackActivity : Activity() {
         name.isNotBlank() && name.length <= 128 && name.none { it == '\r' || it == '\n' } &&
             value.length <= 4_096 && value.none { it == '\r' || it == '\n' }
 
-    private fun loadSavedPosition(): Long {
-        if (progressKey.isBlank()) return 0L
-        return progressPreferences.getLong(progressKey, 0L).coerceAtLeast(0L)
+    private suspend fun loadSavedEpisodePosition(attempt: AnimePlaybackAttempt): Long {
+        val candidate = attempt.candidate
+        val store = AndroidUserDataStore.get(applicationContext)
+        val legacyKey = "${candidate.contentId.value}::${candidate.episode.id.value}"
+        val stored = store.getAnimeEpisodeProgress(
+            candidate.contentId.value,
+            candidate.line.id.value,
+            candidate.episode.id.value,
+        )
+        if (stored != null) {
+            legacyProgressPreferences.edit().remove(legacyKey).apply()
+            return if (stored.completed) 0L else stored.positionMs
+        }
+
+        // Migrate the old key synchronously before removing it, so a process stop cannot lose progress.
+        val legacyPosition = legacyProgressPreferences.getLong(legacyKey, 0L).coerceAtLeast(0L)
+        if (legacyPosition > 0L) {
+            store.saveAnimeEpisodeProgress(
+                candidate.contentId.value, candidate.line.id.value, candidate.episode.id.value,
+                legacyPosition, null, false,
+            )
+        }
+        legacyProgressPreferences.edit().remove(legacyKey).apply()
+        return legacyPosition
     }
 
     private fun savePlaybackProgress() {
-        val key = progressKey
-        val activePlayer = player
-        if (key.isBlank() || activePlayer == null || !currentAttemptStarted) return
-        val duration = activePlayer.duration
+        val activePlayer = player ?: return
+        if (!currentAttemptStarted) return
+        val attempt = currentAttempt
+        if (attempt == null) {
+            // Compatibility fallback for the legacy standalone URI intent; normal anime sessions use SQLite.
+            if (progressKey.isNotBlank()) {
+                val duration = activePlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L }
+                val position = activePlayer.currentPosition.coerceAtLeast(0L)
+                val reachedEnd = activePlayer.playbackState == Player.STATE_ENDED ||
+                    (duration != null && position >= (duration - RESUME_END_GUARD_MS).coerceAtLeast(0L))
+                if (reachedEnd || position <= 2_000L) legacyProgressPreferences.edit().remove(progressKey).apply()
+                else legacyProgressPreferences.edit().putLong(progressKey, position).apply()
+                baselineResumePositionMs = if (reachedEnd || position <= 2_000L) 0L else position
+            }
+            return
+        }
+        val duration = activePlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L }
         val position = activePlayer.currentPosition.coerceAtLeast(0L)
         val reachedEnd = activePlayer.playbackState == Player.STATE_ENDED ||
-            (duration != C.TIME_UNSET && duration > 0L && position >= (duration - RESUME_END_GUARD_MS).coerceAtLeast(0L))
-        if (reachedEnd || position <= 2_000L) clearSavedPosition()
-        else progressPreferences.edit().putLong(key, position).apply()
-        baselineResumePositionMs = if (reachedEnd || position <= 2_000L) 0L else position
+            (duration != null && position >= (duration - RESUME_END_GUARD_MS).coerceAtLeast(0L))
+        val savedPosition = if (reachedEnd || position <= 2_000L) 0L else position
+        AndroidUserDataStore.get(applicationContext).saveAnimeEpisodeProgressFromPlayer(
+            contentId = attempt.candidate.contentId.value,
+            seasonId = attempt.candidate.line.id.value,
+            episodeId = attempt.candidate.episode.id.value,
+            positionMs = savedPosition,
+            durationMs = duration,
+            completed = reachedEnd,
+        )
+        baselineResumePositionMs = savedPosition
         saveWorkLevelProgress(completed = reachedEnd)
     }
 
-    private fun clearSavedPosition() {
+    private fun clearSavedPosition(completed: Boolean = false) {
         baselineResumePositionMs = 0L
-        if (progressKey.isNotBlank()) progressPreferences.edit().remove(progressKey).apply()
+        val attempt = currentAttempt
+        if (attempt == null) {
+            if (progressKey.isNotBlank()) legacyProgressPreferences.edit().remove(progressKey).apply()
+            return
+        }
+        val duration = player?.duration?.takeIf { it != C.TIME_UNSET && it > 0L }
+        AndroidUserDataStore.get(applicationContext).saveAnimeEpisodeProgressFromPlayer(
+            contentId = attempt.candidate.contentId.value,
+            seasonId = attempt.candidate.line.id.value,
+            episodeId = attempt.candidate.episode.id.value,
+            positionMs = 0L,
+            durationMs = duration,
+            completed = completed,
+        )
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
+
+    @VisibleForTesting
+    internal fun nativeEpisodeControlsBoundForTest(): Boolean =
+        nativePreviousEpisodeButton?.contentDescription == "上一集" &&
+            nativeNextEpisodeButton?.contentDescription == "下一集"
+
+    @VisibleForTesting
+    internal fun customEpisodeButtonCountForTest(): Int {
+        val bar = topBar as? LinearLayout ?: return 0
+        return (0 until bar.childCount).count { index ->
+            val text = (bar.getChildAt(index) as? TextView)?.text?.toString()
+            text == "上一集" || text == "下一集"
+        }
+    }
 
     @VisibleForTesting
     internal fun setControllerVisibleForTest(visible: Boolean) {

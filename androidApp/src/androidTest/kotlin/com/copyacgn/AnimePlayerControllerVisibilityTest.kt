@@ -22,6 +22,21 @@ private fun assertFalse(actual: Boolean, message: String? = null) {
 @RunWith(AndroidJUnit4::class)
 class AnimePlayerControllerVisibilityTest {
     @Test
+    fun nativeRewindAndForwardControlsAreEpisodeSwitchersWithoutCustomTopBarButtons() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val intent = Intent(context, AnimeOnlinePlaybackActivity::class.java).apply {
+            putExtra(AnimeOnlinePlaybackActivity.EXTRA_TITLE, "原生切集按钮检查")
+            putExtra(AnimeOnlinePlaybackActivity.EXTRA_SKIP_SOURCE_FOR_TEST, true)
+        }
+        ActivityScenario.launch<AnimeOnlinePlaybackActivity>(intent).use { scenario ->
+            scenario.onActivity { activity ->
+                assertTrue(activity.nativeEpisodeControlsBoundForTest(), "Media3 rewind/forward controls must be rebound as episode controls")
+                org.junit.Assert.assertEquals("Custom top-bar episode buttons must be removed", 0, activity.customEpisodeButtonCountForTest())
+            }
+        }
+    }
+
+    @Test
     fun customTopBarFollowsControllerHideAndShow() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext

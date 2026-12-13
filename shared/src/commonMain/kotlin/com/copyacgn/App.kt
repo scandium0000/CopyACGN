@@ -203,7 +203,11 @@ fun App(
     val homeController = remember(controller) { controller.newHomeController(scope) }
     val categoryController = remember(controller) { controller.newCategoryController(scope) }
     // Search state belongs to the app/navigation flow, not to the Search composable's temporary composition lifetime.
-    val searchController = remember(controller) { controller.newSearchController(scope) }
+    val searchController = remember(controller, homeController) {
+        controller.newSearchController(scope) {
+            homeController.state.value.shelves[ContentType.ANIME]?.items.orEmpty()
+        }
+    }
 
     LaunchedEffect(searchController) {
         searchController.beginSession()
@@ -435,9 +439,10 @@ fun App(
                                                     when (val result = playbackCoordinator.resolveNextPlayable()) {
                                                         is AnimePlaybackResolution.Ready -> {
                                                             playbackHandedOff = true
+                                                            val activeLine = result.attempt.candidate.line
                                                             val seriesTargets = anime.episodes
-                                                                .filter { it.lineId == line.id }
-                                                                .map { AnimePlaybackTarget(line, it) }
+                                                                .filter { it.lineId == activeLine.id }
+                                                                .map { AnimePlaybackTarget(activeLine, it) }
                                                             onPlayOnlineVideo.invoke(
                                                                 playbackCoordinator,
                                                                 result.attempt,

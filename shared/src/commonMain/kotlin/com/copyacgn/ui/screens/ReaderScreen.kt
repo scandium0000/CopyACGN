@@ -241,9 +241,10 @@ private fun MangaReaderScreen(
     ) { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showZoomHint by remember { mutableStateOf(true) }
-    var readerChromeVisible by rememberSaveable(chapter.chapterId) { mutableStateOf(true) }
+    var readerChromeVisible by rememberSaveable(chapter.chapterId) { mutableStateOf(false) }
     val setImmersiveSystemUi = LocalReaderImmersiveSystemUi.current
-    SideEffect { setImmersiveSystemUi(!readerChromeVisible) }
+    // Reading always starts in immersive mode; the HUD is an overlay state, not a layout mode.
+    SideEffect { setImmersiveSystemUi(true) }
     DisposableEffect(setImmersiveSystemUi) {
         onDispose { setImmersiveSystemUi(false) }
     }
@@ -370,24 +371,28 @@ private fun MangaReaderScreen(
         }
     }
 
-    Scaffold(
+        Scaffold(
+        containerColor = Color.Black,
         topBar = {
-            if (readerChromeVisible) TopAppBar(
+            TopAppBar(
+                modifier = Modifier.graphicsLayer { alpha = if (readerChromeVisible) 1f else 0f },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.62f)),
                 title = {
                     Column {
                         Text(displaySourceText(workTitle), maxLines = 1)
                         Text(displaySourceText(chapter.title), style = MaterialTheme.typography.labelSmall, maxLines = 1)
                     }
                 },
-                navigationIcon = { IconButton(onClick = ::exitMangaReader) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") } },
+                navigationIcon = { IconButton(onClick = ::exitMangaReader, enabled = readerChromeVisible) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") } },
                 actions = {
-                    TextButton(onClick = { readerChromeVisible = false }) { Text("沉浸") }
-                    TextButton(onClick = { showSettings = true }) { Text("阅读设置") }
+                    TextButton(onClick = { showSettings = true }, enabled = readerChromeVisible) { Text("阅读设置") }
                 },
             )
         },
         bottomBar = {
-            if (readerChromeVisible) Column(Modifier.fillMaxWidth().navigationBarsPadding().background(MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.fillMaxWidth().navigationBarsPadding()
+                .background(MaterialTheme.colorScheme.surface.copy(alpha = if (readerChromeVisible) 0.62f else 0f))
+                .graphicsLayer { alpha = if (readerChromeVisible) 1f else 0f }) {
                 if (!isLongStrip && chapter.pages.size > 1) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
@@ -395,6 +400,7 @@ private fun MangaReaderScreen(
                     ) {
                         Text("${currentPage + 1}", style = MaterialTheme.typography.labelSmall)
                         Slider(
+                            enabled = readerChromeVisible,
                             modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
                             value = currentPage.toFloat().coerceIn(0f, chapter.pages.lastIndex.toFloat()),
                             onValueChange = { target -> scope.launch { pagerState.scrollToPage(target.roundToInt()) } },
@@ -418,7 +424,7 @@ private fun MangaReaderScreen(
                             (currentMangaProgress() ?: latestMangaProgress.value)?.let(controller::saveProgress)
                             chapter.previousChapterId?.let { onOpenSection(it.value) }
                         },
-                        enabled = chapter.previousChapterId != null,
+                        enabled = readerChromeVisible && chapter.previousChapterId != null,
                     ) { Text("上一话") }
                     Text("${currentPage + 1} / ${chapter.pages.size}", style = MaterialTheme.typography.labelMedium)
                     TextButton(
@@ -426,7 +432,7 @@ private fun MangaReaderScreen(
                             (currentMangaProgress() ?: latestMangaProgress.value)?.let(controller::saveProgress)
                             chapter.nextChapterId?.let { onOpenSection(it.value) }
                         },
-                        enabled = chapter.nextChapterId != null,
+                        enabled = readerChromeVisible && chapter.nextChapterId != null,
                     ) { Text("下一话") }
                 }
             }
@@ -576,7 +582,13 @@ private fun MangaReaderScreen(
                 MangaReadMode.entries.forEach { mode ->
                     FilterChip(
                         selected = preferences.mangaReadMode == mode,
-                        onClick = { controller.updatePreferences { it.copy(mangaReadMode = mode) } },
+                        onClick = {
+                            currentMangaProgress()?.let { progress ->
+                                latestMangaProgress.value = progress
+                                controller.saveProgress(progress)
+                            }
+                            controller.updatePreferences { it.copy(mangaReadMode = mode) }
+                        },
                         label = { Text(mode.label()) },
                     )
                 }
@@ -765,9 +777,10 @@ private fun NovelReaderScreen(
     var showSettings by remember { mutableStateOf(false) }
     var showContents by remember { mutableStateOf(false) }
     var previewImage by remember { mutableStateOf<String?>(null) }
-    var readerChromeVisible by rememberSaveable(volume.volumeId) { mutableStateOf(true) }
+    var readerChromeVisible by rememberSaveable(volume.volumeId) { mutableStateOf(false) }
     val setImmersiveSystemUi = LocalReaderImmersiveSystemUi.current
-    SideEffect { setImmersiveSystemUi(!readerChromeVisible) }
+    // Keep a single immersive canvas; HUD visibility never changes pagination dimensions.
+    SideEffect { setImmersiveSystemUi(true) }
     DisposableEffect(setImmersiveSystemUi) {
         onDispose { setImmersiveSystemUi(false) }
     }
@@ -787,26 +800,27 @@ private fun NovelReaderScreen(
     Scaffold(
         containerColor = pageColor,
         topBar = {
-            if (readerChromeVisible) TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = pageColor),
+            TopAppBar(
+                modifier = Modifier.graphicsLayer { alpha = if (readerChromeVisible) 1f else 0f },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = pageColor.copy(alpha = 0.62f)),
                 title = {
                     Column {
                         Text(displaySourceText(workTitle), maxLines = 1, color = textColor)
                         Text(displaySourceText(volume.title), style = MaterialTheme.typography.labelSmall, color = textColor.copy(alpha = 0.7f), maxLines = 1)
                     }
                 },
-                navigationIcon = { IconButton(onClick = ::exitNovelReader) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回", tint = textColor) } },
+                navigationIcon = { IconButton(onClick = ::exitNovelReader, enabled = readerChromeVisible) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回", tint = textColor) } },
                 actions = {
-                    TextButton(onClick = { readerChromeVisible = false }) { Text("沉浸", color = textColor) }
-                    TextButton(onClick = { showContents = true }) { Text("目录", color = textColor) }
-                    TextButton(onClick = { showSettings = true }) { Text("排版", color = textColor) }
+                    TextButton(onClick = { showContents = true }, enabled = readerChromeVisible) { Text("目录", color = textColor) }
+                    TextButton(onClick = { showSettings = true }, enabled = readerChromeVisible) { Text("排版", color = textColor) }
                 },
             )
         },
         bottomBar = {
-            if (readerChromeVisible) Row(
+            Row(
                 modifier = Modifier.fillMaxWidth().navigationBarsPadding()
-                    .background(pageColor).padding(horizontal = 12.dp, vertical = 6.dp),
+                    .graphicsLayer { alpha = if (readerChromeVisible) 1f else 0f }
+                    .background(pageColor.copy(alpha = 0.62f)).padding(horizontal = 12.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -815,7 +829,7 @@ private fun NovelReaderScreen(
                         currentNovelProgress?.let(controller::saveProgress)
                         volume.previousVolumeId?.let { onOpenSection(it.value) }
                     },
-                    enabled = volume.previousVolumeId != null,
+                    enabled = readerChromeVisible && volume.previousVolumeId != null,
                 ) { Text("上一卷", color = textColor) }
                 Text(
                     when (preferences.novelReadMode) {
@@ -830,7 +844,7 @@ private fun NovelReaderScreen(
                         currentNovelProgress?.let(controller::saveProgress)
                         volume.nextVolumeId?.let { onOpenSection(it.value) }
                     },
-                    enabled = volume.nextVolumeId != null,
+                    enabled = readerChromeVisible && volume.nextVolumeId != null,
                 ) { Text("下一卷", color = textColor) }
             }
         },
@@ -844,7 +858,9 @@ private fun NovelReaderScreen(
             // The page counter is a real, fixed-height layout sibling, not a guessed overlay.
             // The paginator receives the exact remaining height after this bar and page insets.
             val pageMode = preferences.novelReadMode != NovelReadMode.SCROLL
-            val pageControlHeight = if (pageMode && readerChromeVisible) 44.dp else 0.dp
+            // The page counter reserves the same space while hidden, so the paginator never
+            // changes its page count merely because the reader HUD was toggled.
+            val pageControlHeight = 44.dp
             val contentWidthPx = with(density) {
                 (maxWidth - preferences.novelHorizontalPaddingDp.dp * 2).toPx().roundToInt().coerceAtLeast(1)
             }
@@ -1083,10 +1099,11 @@ private fun NovelReaderScreen(
                     }
                 }
 
-                if (readerChromeVisible && pageMode && !volume.isLocked && volume.blocks.isNotEmpty() && pages.isNotEmpty()) {
+                if (pageMode && !volume.isLocked && volume.blocks.isNotEmpty() && pages.isNotEmpty()) {
                     Row(
                         modifier = Modifier.fillMaxWidth().height(pageControlHeight)
-                            .background(pageColor).padding(horizontal = 16.dp, vertical = 2.dp),
+                            .graphicsLayer { alpha = if (readerChromeVisible) 1f else 0f }
+                            .background(pageColor.copy(alpha = 0.62f)).padding(horizontal = 16.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text("${pagerState.currentPage + 1}", color = textColor, style = MaterialTheme.typography.labelSmall)
@@ -1095,7 +1112,7 @@ private fun NovelReaderScreen(
                             value = pagerState.currentPage.toFloat().coerceIn(0f, (pages.lastIndex).coerceAtLeast(0).toFloat()),
                             onValueChange = { target -> scope.launch { pagerState.scrollToPage(target.roundToInt().coerceIn(0, (pages.lastIndex).coerceAtLeast(0))) } },
                             valueRange = 0f..(pages.lastIndex).coerceAtLeast(0).toFloat(),
-                            enabled = pages.size > 1,
+                            enabled = readerChromeVisible && pages.size > 1,
                         )
                         Text("${pages.size.coerceAtLeast(1)}", color = textColor, style = MaterialTheme.typography.labelSmall)
                     }
@@ -1133,7 +1150,10 @@ private fun NovelReaderScreen(
     if (showSettings) {
         ReaderPreferencesSheet(
             preferences = preferences,
-            onUpdate = controller::updatePreferences,
+            onUpdate = { transform ->
+                currentNovelProgress?.let(controller::saveProgress)
+                controller.updatePreferences(transform)
+            },
             onDismiss = { showSettings = false },
         )
     }
