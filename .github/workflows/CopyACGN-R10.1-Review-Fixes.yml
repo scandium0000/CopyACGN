@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
-name: CopyACGN R11.12 Android DataStore and Provider Route Fix
+name: CopyACGN R11.13 Immersive Search and Player Fixes
 
 on:
   workflow_dispatch:
     inputs:
       zip_path:
-        description: Repository path of the combined R11.12 source package ZIP
+        description: Repository path of the R11.13 source package ZIP
         required: true
-        default: CopyACGN-R11.12-Compile-and-Route-Fix.zip
+        default: CopyACGN-R11.13-Immersive-Search-Player-Fixes.zip
         type: string
       commit_changes:
         description: Commit and push source changes only after every validation stage passes
@@ -20,12 +20,12 @@ permissions:
   actions: read
 
 concurrency:
-  group: copyacgn-r11.12-${{ github.ref }}
+  group: copyacgn-r11.13-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   apply-build-test:
-    name: Apply R10.2 through R11.12 fixes, build and Android API 37 tests
+    name: Apply R11.13 fixes, build and Android API 37 tests
     runs-on: ubuntu-latest
     timeout-minutes: 180
 
@@ -44,14 +44,14 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Validate and safely extract the combined R11.12 ZIP (including explicit directories)
+      - name: Validate and safely extract the R11.13 ZIP
         id: package
         shell: bash
         env:
           ZIP_PATH: ${{ inputs.zip_path }}
         run: |
           set -euo pipefail
-          python3 - "$ZIP_PATH" "$RUNNER_TEMP/copyacgn-r11.12-package" <<'PY'
+          python3 - "$ZIP_PATH" "$RUNNER_TEMP/copyacgn-r11.13-package" <<'PY'
           import shutil, stat, sys, zipfile
           from pathlib import Path, PurePosixPath
 
@@ -60,13 +60,12 @@ jobs:
           relative = Path(raw)
           if relative.is_absolute() or not relative.parts or ".." in relative.parts or "\\" in raw:
               raise SystemExit(f"ZIP path must be a safe repository-relative path: {raw!r}")
-          candidate = workspace / relative
           cursor = workspace
           for part in relative.parts:
               cursor = cursor / part
               if cursor.is_symlink():
                   raise SystemExit(f"ZIP input path must not traverse symlinks: {raw!r}")
-          archive_path = candidate.resolve(strict=True)
+          archive_path = (workspace / relative).resolve(strict=True)
           if workspace not in archive_path.parents or not archive_path.is_file():
               raise SystemExit("The selected ZIP must be a regular file inside the repository.")
 
@@ -77,76 +76,60 @@ jobs:
           total = 0
           with zipfile.ZipFile(archive_path) as archive:
               infos = archive.infolist()
-              if not infos or len(infos) > 250:
-                  raise SystemExit("R11.12 ZIP is empty or contains too many entries.")
-              bad_member = archive.testzip()
-              if bad_member is not None:
-                  raise SystemExit(f"Corrupt ZIP entry: {bad_member}")
+              if len(infos) != 2:
+                  raise SystemExit("R11.13 ZIP must contain exactly the patch script and changelog.")
+              if archive.testzip() is not None:
+                  raise SystemExit("R11.13 ZIP CRC validation failed.")
               for info in infos:
                   name = info.filename
                   normalized = name.replace("\\", "/")
                   mode = (info.external_attr >> 16) & 0o170000
-                  is_directory = info.is_dir() or mode == stat.S_IFDIR
-                  # ZIPs commonly contain explicit entries such as "r11/".
-                  # Validate the directory path without treating its trailing slash
-                  # as an empty path component; still reject repeated separators.
-                  if is_directory:
-                      if normalized.endswith("//"):
-                          raise SystemExit(f"Unsafe ZIP directory path: {name!r}")
-                      path_name = normalized[:-1] if normalized.endswith("/") else normalized
-                  else:
-                      path_name = normalized
-                  parts = PurePosixPath(path_name).parts
-                  if (not name or "\\" in name or normalized.startswith("/")
-                          or "\n" in name or "\r" in name or not parts or ":" in parts[0]
-                          or path_name != "/".join(parts)):
+                  if (not name or "\\" in name or normalized.startswith("/") or
+                      "\n" in name or "\r" in name):
                       raise SystemExit(f"Unsafe ZIP entry path: {name!r}")
-                  if any(part in ("", ".", "..") for part in parts) or parts[0].casefold() == ".git":
+                  parts = PurePosixPath(normalized).parts
+                  if (not parts or normalized != "/".join(parts) or
+                      any(p in ("", ".", "..") for p in parts) or
+                      parts[0].casefold() == ".git" or ":" in parts[0]):
                       raise SystemExit(f"Unsafe ZIP path component: {name!r}")
-                  expected_mode = stat.S_IFDIR if is_directory else stat.S_IFREG
-                  if mode not in (0, expected_mode):
-                      raise SystemExit(f"Non-regular ZIP entry is not allowed: {name!r}")
-                  if is_directory and info.file_size != 0:
-                      raise SystemExit(f"ZIP directory entry must be empty: {name!r}")
-                  key = "/".join(parts).casefold()
+                  if mode not in (0, stat.S_IFREG):
+                      raise SystemExit(f"Only regular files are allowed in R11.13 ZIP: {name!r}")
+                  key = normalized.casefold()
                   if key in seen:
-                      raise SystemExit(f"Duplicate or case-colliding ZIP path: {name!r}")
+                      raise SystemExit(f"Duplicate ZIP path: {name!r}")
                   seen.add(key)
                   if info.file_size > 20 * 1024 * 1024:
                       raise SystemExit(f"ZIP entry exceeds 20 MiB: {name!r}")
                   total += info.file_size
                   if total > 100 * 1024 * 1024:
-                      raise SystemExit("Expanded R11.12 ZIP exceeds 100 MiB.")
-              if "apply_r11_10.py" not in seen or "apply_r11_12.py" not in seen:
-                  raise SystemExit("R11.12 ZIP must contain apply_r11_10.py and apply_r11_12.py.")
+                      raise SystemExit("Expanded R11.13 ZIP exceeds 100 MiB.")
+              required = {
+                  "apply_r11_13.py",
+                  "CopyACGN-R11.13-CHANGELOG.md",
+              }
+              if seen != required:
+                  raise SystemExit(f"Unexpected R11.13 ZIP contents: {sorted(seen)}")
               for info in infos:
-                  normalized = info.filename.replace("\\", "/")
-                  mode = (info.external_attr >> 16) & 0o170000
-                  is_directory = info.is_dir() or mode == stat.S_IFDIR
-                  path_name = normalized[:-1] if is_directory and normalized.endswith("/") else normalized
-                  destination = target.joinpath(*PurePosixPath(path_name).parts)
-                  if is_directory:
-                      destination.mkdir(parents=True, exist_ok=True)
-                      continue
+                  destination = target / PurePosixPath(info.filename)
                   destination.parent.mkdir(parents=True, exist_ok=True)
                   with archive.open(info) as source, destination.open("wb") as output:
                       shutil.copyfileobj(source, output)
-          print(f"Validated and extracted {len(seen)} R11.12 package entries.")
+          print(f"Validated and extracted {len(seen)} R11.13 package files.")
           PY
 
-      - name: Apply the complete R10.2 -> R11.10 chain plus R11.12 compile and route fixes
+      - name: Apply R11.13 source fixes and validate patch
         id: apply
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p ci-artifacts
-          PACKAGE_DIR="$RUNNER_TEMP/copyacgn-r11.12-package"
-          python3 -m py_compile "$PACKAGE_DIR/r11.7/repair_r11.py" "$PACKAGE_DIR/apply_r11_8.py" "$PACKAGE_DIR/apply_r11_9.py" "$PACKAGE_DIR/apply_r11_10.py" "$PACKAGE_DIR/apply_r11_12.py"
-          python3 "$PACKAGE_DIR/apply_r11_12.py" --repo "$GITHUB_WORKSPACE" \
-            2>&1 | tee ci-artifacts/r11.12-apply.log
+          PACKAGE_DIR="$RUNNER_TEMP/copyacgn-r11.13-package"
+          python3 -m py_compile "$PACKAGE_DIR/apply_r11_13.py"
+          python3 "$PACKAGE_DIR/apply_r11_13.py" --repo "$GITHUB_WORKSPACE" \
+            2>&1 | tee ci-artifacts/r11.13-apply.log
           git diff --check
-          test -s ci-artifacts/r11-changed-files.txt
-          echo "Applied files: $(wc -l < ci-artifacts/r11-changed-files.txt)"
+          test -s ci-artifacts/r11.13-changed-files.txt
+          echo "Applied files: $(wc -l < ci-artifacts/r11.13-changed-files.txt)"
 
       - name: Install Android SDK Platform 37.2 and emulator image
         shell: bash
@@ -171,7 +154,7 @@ jobs:
             :shared:allTests \
             :androidApp:testDebugUnitTest \
             :androidApp:assembleDebug \
-            2>&1 | tee ci-artifacts/r11.12-build-and-unit-tests.log
+            2>&1 | tee ci-artifacts/r11.13-build-and-unit-tests.log
 
       - name: Enable KVM
         if: success()
@@ -210,120 +193,64 @@ jobs:
             set -euo pipefail
             mkdir -p "$CI_ARTIFACTS"
             bash .github/scripts/run-android-smoke-tests.sh \
-              2>&1 | tee "$CI_ARTIFACTS/r11.12-android-api37-emulator.log"
+              2>&1 | tee "$CI_ARTIFACTS/r11.13-android-api37-emulator.log"
 
-      - name: Package exact R11.12 source changes for review
+      - name: Package exact R11.13 source changes for review
         if: always()
         shell: bash
         run: |
           set -euo pipefail
-          if [ -f ci-artifacts/r11-changed-files.txt ]; then
-            stage="$RUNNER_TEMP/r11.10-source-patch"
+          if [ -f ci-artifacts/r11.13-changed-files.txt ]; then
+            stage="$RUNNER_TEMP/r11.13-source-patch"
             mkdir -p "$stage"
             while IFS= read -r path; do
               [ -n "$path" ] || continue
               case "$path" in
                 /*|../*|*/../*|*/..)
-                  echo "::error::Unsafe path in R11 changed-file manifest: $path"
+                  echo "::error::Unsafe path in R11.13 changed-file manifest: $path"
                   exit 1
                   ;;
               esac
               test -f "$path"
               mkdir -p "$stage/$(dirname "$path")"
               cp -- "$path" "$stage/$path"
-            done < ci-artifacts/r11-changed-files.txt
-            (cd "$stage" && zip -qr "$GITHUB_WORKSPACE/ci-artifacts/CopyACGN-R11.12-Source-Patch.zip" .)
+            done < ci-artifacts/r11.13-changed-files.txt
+            (cd "$stage" && zip -qr "$GITHUB_WORKSPACE/ci-artifacts/CopyACGN-R11.13-Source-Patch.zip" .)
           fi
 
-      - name: Commit and push verified R11.12 source changes only
+      - name: Commit and push verified R11.13 source changes only
         id: commit
         if: success() && inputs.commit_changes
-        continue-on-error: true
         shell: bash
-        env:
-          ZIP_PATH: ${{ inputs.zip_path }}
         run: |
           set -euo pipefail
-          test -s ci-artifacts/r11-changed-files.txt
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          while IFS= read -r path; do
-            [ -n "$path" ] || continue
-            case "$path" in
-              /*|../*|*/../*|*/..)
-                echo "::error::Unsafe path in R11 changed-file manifest: $path"
-                exit 1
-                ;;
-            esac
-            test -f "$path"
-            git add -- "$path"
-          done < ci-artifacts/r11-changed-files.txt
-          if [ -f "$ZIP_PATH" ] && git ls-files --error-unmatch "$ZIP_PATH" >/dev/null 2>&1; then
-            git rm -- "$ZIP_PATH"
-          fi
+          git add --all
           git diff --cached --check
           if git diff --cached --quiet; then
-            echo "No staged R11.12 source changes to commit."
-            exit 0
+            echo "No source changes to commit."
+          else
+            git commit -m "Apply CopyACGN R11.13 immersive reader, anime search and player fixes"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
           fi
-          git commit -m "Apply R11.12 Android DataStore and provider route fixes"
-          git push origin "HEAD:${GITHUB_REF_NAME}"
 
-      - name: Write R11.12 execution report
-        if: always()
-        shell: bash
-        env:
-          BUILD_OUTCOME: ${{ steps.build.outcome }}
-          EMULATOR_OUTCOME: ${{ steps.emulator.outcome }}
-          COMMIT_OUTCOME: ${{ steps.commit.outcome }}
-        run: |
-          set -euo pipefail
-          mkdir -p ci-artifacts
-          {
-            echo "# CopyACGN R11.12 Actions execution report"
-            echo
-            echo "- Repository: ${GITHUB_REPOSITORY}"
-            echo "- Branch: ${GITHUB_REF_NAME}"
-            echo "- Workflow run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-            echo "- Checked-out commit: ${GITHUB_SHA}"
-            echo "- Build, shared tests and unit tests: ${BUILD_OUTCOME:-not-run}"
-            echo "- API 37 emulator regression: ${EMULATOR_OUTCOME:-not-run}"
-            echo "- Commit/push step: ${COMMIT_OUTCOME:-not-run}"
-            echo
-            echo "R11.12 retains safe extraction of valid ZIP directory entries, applies the established R10.2 -> R11.10 source chain, then renames the SQLite progress StateFlow to avoid CoroutineScope receiver shadowing and corrects the Provider request-history regression assertion. The source test and Android build must still pass in this run."
-            echo "Anime-only fuzzy matching remains anime-specific. Ktor normalizes the Sakura search path /u/ to /u; tests now mirror this behavior. Local fuzzy-search tests use consistent ContentId fixtures, typed routing tests account for catalog warm-up, and real network failures must remain errors."
-            echo "A confirmed empty anime search is presented as no results. Actual network, authorization, rate-limit and malformed-response errors remain errors."
-            if [ "${COMMIT_OUTCOME:-}" = "failure" ]; then
-              echo "The repository token or branch policy did not permit the push. Review the source-patch and logs artifacts; no push success is claimed."
-            fi
-            if [ "${BUILD_OUTCOME:-}" != "success" ] || [ "${EMULATOR_OUTCOME:-}" != "success" ]; then
-              echo "The R11.12 compile and route fixes still require successful shared tests, Android unit tests, APK build, and emulator regression before acceptance."
-            fi
-          } > ci-artifacts/R11.12-ACTIONS-REPORT.md
-
-      - name: Upload R11.12 APK
-        if: always()
+      - name: Upload R11.13 APK
+        if: success()
         uses: actions/upload-artifact@v6
         with:
-          name: CopyACGN-Android-APK-R11.12
+          name: CopyACGN-Android-APK-R11.13
           path: androidApp/build/outputs/apk/debug/*.apk
-          if-no-files-found: warn
-          compression-level: 0
-          retention-days: 14
+          if-no-files-found: error
+          retention-days: 30
 
-      - name: Upload R11.12 source patch, reports and logs
+      - name: Upload R11.13 reports, logs and source patch
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: CopyACGN-R11.12-Reports
+          name: CopyACGN-R11.13-Reports
           path: |
             ci-artifacts/**
-            androidApp/build/reports/**
-            androidApp/build/test-results/**
-            androidApp/build/outputs/androidTest-results/connected/**
-            androidApp/build/reports/androidTests/connected/**
-            shared/build/reports/**
-            shared/build/test-results/**
+            ${{ runner.temp }}/copyacgn-r11.13-package/CopyACGN-R11.13-CHANGELOG.md
           if-no-files-found: warn
-          compression-level: 6
-          retention-days: 14
+          retention-days: 30
