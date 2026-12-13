@@ -7,7 +7,7 @@ on:
       zip_path:
         description: Repository path of the R11.13 source package ZIP
         required: true
-        default: CopyACGN-R11.13-Retry-20261213.zip
+        default: CopyACGN-R11.13-Retry2-20261213.zip
         type: string
       commit_changes:
         description: Commit and push source changes only after every validation stage passes
