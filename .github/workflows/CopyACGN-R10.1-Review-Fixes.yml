@@ -7,7 +7,7 @@ on:
       zip_path:
         description: Repository path of the R11.13 source package ZIP
         required: true
-        default: CopyACGN-R11.13-Retry5-20261213.zip
+        default: CopyACGN-R11.13-Retry6-20261213.zip
         type: string
       commit_changes:
         description: Commit and push source changes only after every validation stage passes
@@ -143,6 +143,20 @@ jobs:
           if scan not in source or source.index(marker) > source.index(scan):
               raise SystemExit("Post-apply check failed: Bangumi guard must precede local catalog scanning.")
           print("Verified Bangumi native search bypasses local catalog scanning.")
+          player_path = Path("androidApp/src/main/kotlin/com/copyacgn/media/online/AnimeOnlinePlaybackActivity.kt")
+          player = player_path.read_text(encoding="utf-8")
+          control_ids = (
+              "androidx.media3.ui.R.id.exo_rew",
+              "androidx.media3.ui.R.id.exo_rew_with_amount",
+              "androidx.media3.ui.R.id.exo_ffwd",
+              "androidx.media3.ui.R.id.exo_ffwd_with_amount",
+          )
+          for control_id in control_ids:
+              if player.count(control_id) != 1:
+                  raise SystemExit(f"Post-apply check failed: missing or duplicate Media3 control binding {control_id}.")
+          if "nativePreviousEpisodeButton?.apply" not in player or "nativeNextEpisodeButton?.apply" not in player:
+              raise SystemExit("Post-apply check failed: native episode button click handlers are missing.")
+          print("Verified both Media3 rewind/forward layout variants are bound to episode switching.")
           PY
           git diff --check
           test -s ci-artifacts/r11.13-changed-files.txt
