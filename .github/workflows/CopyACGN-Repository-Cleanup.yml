@@ -1,0 +1,172 @@
+
+name: CopyACGN Repository Cleanup
+
+on:
+  workflow_dispatch:
+    inputs:
+      preview_only:
+        description: "Preview only (recommended for first run)"
+        required: true
+        type: boolean
+        default: true
+      confirm_cleanup:
+        description: "Confirm permanent deletion"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: copyacgn-repository-cleanup
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    name: Review and clean repository
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout main branch
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Preview or execute cleanup
+        env:
+          PREVIEW_ONLY: ${{ inputs.preview_only }}
+          CONFIRM_CLEANUP: ${{ inputs.confirm_cleanup }}
+        run: |
+          python - <<'PY'
+          import os
+          import subprocess
+          import sys
+
+          preview = os.getenv("PREVIEW_ONLY", "true").lower() == "true"
+          confirmed = os.getenv("CONFIRM_CLEANUP", "false").lower() == "true"
+
+          archive_files = [
+              "CopyACGN-R10.1-Review-Fixes.zip",
+              "CopyACGN-R11-Local-Data-Playback.zip",
+              "CopyACGN-R11-Repair-Patch.zip",
+              "CopyACGN-R11.10-Anime-Search-Regression-Fix.zip",
+              "CopyACGN-R11.11-Zip-Validation-Fix.zip",
+              "CopyACGN-R11.13-Retry-20261213.zip",
+              "CopyACGN-R11.13-Retry2-20261213.zip",
+              "CopyACGN-R11.13-Retry5-20261213.zip",
+              "CopyACGN-R11.13-Retry6-20261213.zip",
+              "CopyACGN-R11.13-Retry7-20261213.zip",
+              "CopyACGN-R11.4-Repair-Patch.zip",
+              "CopyACGN-R11.6-Update-Patch.zip",
+              "CopyACGN-R11.8-Anime-Search-Fix.zip",
+              "CopyACGN-R11.9-ProfileScreen-Compile-Fix.zip",
+              "copyacgn-android-smoke-r7.zip",
+              "copyacgn-d-full-r2.zip",
+              "copyacgn-d-full-r3.zip",
+              "copyacgn-d-full-r4.zip",
+              "copyacgn-d-full-r5.zip",
+              "copyacgn-download-ui-hls-r9.zip",
+              "copyacgn-v1b3-player-hotfix.zip",
+              "apply-v1b2_2-sakura-hls.yml.txt",
+          ]
+
+          legacy_workflows = [
+              ".github/workflows/CopyACGN-A1-Generate-KMP.yml",
+              ".github/workflows/CopyACGN-Download-UI-HLS-R9.yml",
+              ".github/workflows/apply-android-smoke-r7.yml",
+              ".github/workflows/apply-android-smoke-r8.yml",
+              ".github/workflows/apply-code-update-c2b-reader.yml",
+              ".github/workflows/apply-code-update-c2b1-reader.yml",
+              ".github/workflows/apply-code-update-c2b2-reader.yml",
+              ".github/workflows/apply-code-update-c2b3-default-t2s-gesture.yml",
+              ".github/workflows/apply-code-update-c2b3-global-t2s-zoom.yml",
+              ".github/workflows/apply-code-update.yml",
+              ".github/workflows/apply-turbo-rust-core-v1.3.yml",
+              ".github/workflows/apply-v1a-android-local-video.yml",
+              ".github/workflows/apply-v1b1-playback-contract.yml",
+              ".github/workflows/apply-v1b2-public-playback.yml",
+              ".github/workflows/apply-v1b2_2-sakura-hls.yml",
+              ".github/workflows/apply-v1b3-player-foundation.yml",
+              ".github/workflows/apply-v1b3-player-hotfix.yml",
+              ".github/workflows/apply-v1b4.yml",
+          ]
+
+          protected = {
+              ".github/workflows/ci.yml",
+              ".github/workflows/CopyACGN-R10.1-Review-Fixes.yml",
+              ".github/workflows/extract-bootstrap.yml",
+          }
+
+          candidates = archive_files + legacy_workflows
+
+          def git(*args, check=True):
+              return subprocess.run(
+                  ["git", *args],
+                  check=check,
+                  text=True,
+                  capture_output=True
+              )
+
+          tracked = set(
+              git("ls-files").stdout.splitlines()
+          )
+
+          existing = [
+              path for path in candidates
+              if path in tracked and path not in protected
+          ]
+
+          print("====================================")
+          print("CopyACGN Repository Cleanup")
+          print("====================================")
+          print(f"Tracked cleanup candidates: {len(existing)}")
+          print(f"Archive files: {sum(p in existing for p in archive_files)}")
+          print(f"Legacy workflows: {sum(p in existing for p in legacy_workflows)}")
+          print()
+
+          print("Files selected for cleanup:")
+          for path in existing:
+              print(f"  DELETE: {path}")
+
+          print()
+          print("Protected workflows:")
+          for path in sorted(protected):
+              print(f"  KEEP: {path}")
+
+          if preview:
+              print()
+              print("PREVIEW MODE: no files were changed.")
+              print("Review this list before running with preview_only=false.")
+              sys.exit(0)
+
+          if not confirmed:
+              print()
+              print("ERROR: cleanup confirmation is required.")
+              print("Set confirm_cleanup=true to authorize deletion.")
+              sys.exit(1)
+
+          if not existing:
+              print("No matching tracked files found. Nothing to delete.")
+              sys.exit(0)
+
+          print()
+          print("Confirmation received. Deleting selected files...")
+
+          git("rm", "--", *existing)
+
+          git("config", "user.name", "github-actions[bot]")
+          git(
+              "config",
+              "user.email",
+              "41898282+github-actions[bot]@users.noreply.github.com"
+          )
+
+          git("commit", "-m", "chore: clean obsolete repository artifacts")
+          git("push", "origin", "HEAD:main")
+
+          print()
+          print("Cleanup completed and pushed to main.")
+          print(f"Deleted files: {len(existing)}")
+          PY
