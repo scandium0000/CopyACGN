@@ -1,18 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
-name: CopyACGN R11.6 Apply Base and Versioned Update Package
+name: CopyACGN R11.8 Anime Search Fix
 
 on:
   workflow_dispatch:
     inputs:
-      r11_zip_path:
-        description: Repository path of the original R11 source bundle ZIP
+      zip_path:
+        description: Repository path of the combined R11.8 source package ZIP
         required: true
-        default: CopyACGN-R11-Local-Data-Playback.zip
-        type: string
-      update_zip_path:
-        description: Repository path of the separately versioned R11.6 update ZIP
-        required: true
-        default: CopyACGN-R11.6-Update-Patch.zip
+        default: CopyACGN-R11.8-Anime-Search-Fix.zip
         type: string
       commit_changes:
         description: Commit and push source changes only after every validation stage passes
@@ -25,14 +20,14 @@ permissions:
   actions: read
 
 concurrency:
-  group: copyacgn-r11.6-apply-update-${{ github.ref }}
+  group: copyacgn-r11.8-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   apply-build-test:
-    name: Apply R11.6, build and Android API 37 tests
+    name: Apply R10.2 + R11.7 + R11.8, build and Android API 37 tests
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 180
 
     steps:
       - name: Checkout selected branch
@@ -49,122 +44,89 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Validate the original R11 ZIP and R11.6 update package, then apply R11
-        id: apply
+      - name: Validate and safely extract the combined R11.8 ZIP
+        id: package
         shell: bash
         env:
-          R11_ZIP_PATH: ${{ inputs.r11_zip_path }}
-          UPDATE_ZIP_PATH: ${{ inputs.update_zip_path }}
+          ZIP_PATH: ${{ inputs.zip_path }}
         run: |
           set -euo pipefail
-          python3 - "$R11_ZIP_PATH" "$UPDATE_ZIP_PATH" "$RUNNER_TEMP/copyacgn-r11" "$RUNNER_TEMP/copyacgn-r11-update" <<'PY'
+          python3 - "$ZIP_PATH" "$RUNNER_TEMP/copyacgn-r11.8-package" <<'PY'
           import shutil, stat, sys, zipfile
           from pathlib import Path, PurePosixPath
 
           workspace = Path.cwd().resolve()
+          raw = sys.argv[1]
+          relative = Path(raw)
+          if relative.is_absolute() or not relative.parts or ".." in relative.parts or "\\" in raw:
+              raise SystemExit(f"ZIP path must be a safe repository-relative path: {raw!r}")
+          candidate = workspace / relative
+          cursor = workspace
+          for part in relative.parts:
+              cursor = cursor / part
+              if cursor.is_symlink():
+                  raise SystemExit(f"ZIP input path must not traverse symlinks: {raw!r}")
+          archive_path = candidate.resolve(strict=True)
+          if workspace not in archive_path.parents or not archive_path.is_file():
+              raise SystemExit("The selected ZIP must be a regular file inside the repository.")
 
-          def resolve_input(raw):
-              relative = Path(raw)
-              if relative.is_absolute() or not relative.parts or ".." in relative.parts or "\\" in raw:
-                  raise SystemExit(f"ZIP path must be a safe repository-relative path: {raw!r}")
-              cursor = workspace
-              for part in relative.parts:
-                  cursor = cursor / part
-                  if cursor.is_symlink():
-                      raise SystemExit(f"ZIP path must not traverse symbolic links: {raw!r}")
-              resolved = cursor.resolve(strict=True)
-              if workspace not in resolved.parents or not resolved.is_file():
-                  raise SystemExit(f"ZIP path is not a regular file inside the workspace: {raw!r}")
-              return resolved
-
-          r11_path = resolve_input(sys.argv[1])
-          update_path = resolve_input(sys.argv[2])
-          if r11_path == update_path:
-              raise SystemExit("The R11 source ZIP and R11.6 update ZIP must be two different files.")
-
-          def validate_extract(archive_path, target, expected, label):
-              if not archive_path.is_file() or archive_path.is_symlink():
-                  raise SystemExit(f"{label} ZIP not found or is a symbolic link: {archive_path}")
-              target = Path(target)
-              shutil.rmtree(target, ignore_errors=True)
-              target.mkdir(parents=True, exist_ok=True)
-              seen = set()
-              seen_casefold = set()
-              total = 0
-              with zipfile.ZipFile(archive_path) as bundle:
-                  infos = bundle.infolist()
-                  if len(infos) != len(expected):
-                      raise SystemExit(f"Unexpected {label} ZIP entry count: {len(infos)}")
-                  bad_member = bundle.testzip()
-                  if bad_member is not None:
-                      raise SystemExit(f"Corrupt {label} ZIP member: {bad_member}")
-                  for info in infos:
-                      name = info.filename
-                      normalized = name.replace("\\", "/")
-                      parts = PurePosixPath(normalized).parts
-                      if (not name or info.is_dir() or "\\" in name or normalized.startswith("/")
-                              or "\n" in name or "\r" in name or ":" in parts[0]):
-                          raise SystemExit(f"Unsafe {label} ZIP entry path: {name!r}")
-                      if any(part in ("", ".", "..") for part in parts) or parts[0].casefold() == ".git":
-                          raise SystemExit(f"Unsafe {label} ZIP path component: {name}")
-                      mode = (info.external_attr >> 16) & 0o170000
-                      if mode not in (0, stat.S_IFREG):
-                          raise SystemExit(f"Non-regular {label} ZIP entry is not allowed: {name}")
-                      key = normalized.casefold()
-                      if key in seen_casefold:
-                          raise SystemExit(f"Duplicate or case-colliding {label} ZIP path: {name}")
-                      seen_casefold.add(key)
-                      if name not in expected:
-                          raise SystemExit(f"Unexpected {label} ZIP file (exact path required): {name}")
-                      seen.add(name)
-                      if info.file_size > 2 * 1024 * 1024:
-                          raise SystemExit(f"{label} ZIP entry too large: {name}")
-                      total += info.file_size
-                      if total > 4 * 1024 * 1024:
-                          raise SystemExit(f"{label} ZIP expanded size exceeds 4 MiB")
-                  if seen != expected:
-                      missing = sorted(expected - seen)
-                      raise SystemExit(f"{label} ZIP is missing required files: {missing}")
-                  for info in infos:
-                      relative = PurePosixPath(info.filename)
-                      destination = target.joinpath(*relative.parts)
-                      destination.parent.mkdir(parents=True, exist_ok=True)
-                      with bundle.open(info) as source, destination.open("wb") as output:
-                          shutil.copyfileobj(source, output)
-              print(f"Validated {label} ZIP:")
-              for name in sorted(expected):
-                  print(f" - {name}")
-
-          validate_extract(
-              r11_path,
-              Path(sys.argv[3]),
-              {
-                  "apply_r11.py",
-                  "androidApp/src/main/kotlin/com/copyacgn/data/AndroidUserDataStore.kt",
-                  "README-R11.md",
-                  "CopyACGN-R11-Local-Data-Playback.yml",
-              },
-              "Original R11 source",
-          )
-          validate_extract(
-              update_path,
-              Path(sys.argv[4]),
-              {"repair_r11.py", "README-R11.6-Update.md"},
-              "R11.6 update",
-          )
+          target = Path(sys.argv[2])
+          shutil.rmtree(target, ignore_errors=True)
+          target.mkdir(parents=True, exist_ok=True)
+          seen = set()
+          total = 0
+          with zipfile.ZipFile(archive_path) as archive:
+              infos = archive.infolist()
+              if not infos or len(infos) > 250:
+                  raise SystemExit("R11.8 ZIP is empty or contains too many entries.")
+              bad_member = archive.testzip()
+              if bad_member is not None:
+                  raise SystemExit(f"Corrupt ZIP entry: {bad_member}")
+              for info in infos:
+                  name = info.filename
+                  normalized = name.replace("\\", "/")
+                  parts = PurePosixPath(normalized).parts
+                  mode = (info.external_attr >> 16) & 0o170000
+                  if (not name or info.is_dir() or "\\" in name or normalized.startswith("/")
+                          or "\n" in name or "\r" in name or not parts or ":" in parts[0]
+                          or normalized != "/".join(parts)):
+                      raise SystemExit(f"Unsafe ZIP entry path: {name!r}")
+                  if any(part in ("", ".", "..") for part in parts) or parts[0].casefold() == ".git":
+                      raise SystemExit(f"Unsafe ZIP path component: {name!r}")
+                  if mode not in (0, stat.S_IFREG):
+                      raise SystemExit(f"Only regular files are allowed in the ZIP: {name!r}")
+                  key = normalized.casefold()
+                  if key in seen:
+                      raise SystemExit(f"Duplicate or case-colliding ZIP path: {name!r}")
+                  seen.add(key)
+                  if info.file_size > 20 * 1024 * 1024:
+                      raise SystemExit(f"ZIP entry exceeds 20 MiB: {name!r}")
+                  total += info.file_size
+                  if total > 100 * 1024 * 1024:
+                      raise SystemExit("Expanded R11.8 ZIP exceeds 100 MiB.")
+              if "apply_r11_8.py" not in seen:
+                  raise SystemExit("R11.8 ZIP is missing apply_r11_8.py.")
+              for info in infos:
+                  destination = target.joinpath(*PurePosixPath(info.filename).parts)
+                  destination.parent.mkdir(parents=True, exist_ok=True)
+                  with archive.open(info) as source, destination.open("wb") as output:
+                      shutil.copyfileobj(source, output)
+          print(f"Validated and extracted {len(seen)} R11.8 package files.")
           PY
 
-          mkdir -p androidApp/src/main/kotlin/com/copyacgn/data ci-artifacts
-          python3 -m py_compile "$RUNNER_TEMP/copyacgn-r11-update/repair_r11.py"
-          python3 "$RUNNER_TEMP/copyacgn-r11-update/repair_r11.py" "$RUNNER_TEMP/copyacgn-r11/apply_r11.py"
-          python3 -m py_compile "$RUNNER_TEMP/copyacgn-r11/apply_r11.py"
-          install -m 0644 \
-            "$RUNNER_TEMP/copyacgn-r11/androidApp/src/main/kotlin/com/copyacgn/data/AndroidUserDataStore.kt" \
-            androidApp/src/main/kotlin/com/copyacgn/data/AndroidUserDataStore.kt
-          python3 "$RUNNER_TEMP/copyacgn-r11/apply_r11.py"
+      - name: Apply the complete R10.2 -> R11.7 -> R11.8 source chain
+        id: apply
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p ci-artifacts
+          PACKAGE_DIR="$RUNNER_TEMP/copyacgn-r11.8-package"
+          python3 -m py_compile "$PACKAGE_DIR/apply_r11_8.py"
+          python3 "$PACKAGE_DIR/apply_r11_8.py" --repo "$GITHUB_WORKSPACE" \
+            2>&1 | tee ci-artifacts/r11.8-apply.log
           git diff --check
           test -s ci-artifacts/r11-changed-files.txt
-          cat ci-artifacts/r11-changed-files.txt
+          echo "Applied files: $(wc -l < ci-artifacts/r11-changed-files.txt)"
 
       - name: Install Android SDK Platform 37.2 and emulator image
         shell: bash
@@ -189,7 +151,7 @@ jobs:
             :shared:allTests \
             :androidApp:testDebugUnitTest \
             :androidApp:assembleDebug \
-            2>&1 | tee ci-artifacts/r11.6-build-and-unit-tests.log
+            2>&1 | tee ci-artifacts/r11.8-build-and-unit-tests.log
 
       - name: Enable KVM
         if: success()
@@ -228,15 +190,15 @@ jobs:
             set -euo pipefail
             mkdir -p "$CI_ARTIFACTS"
             bash .github/scripts/run-android-smoke-tests.sh \
-              2>&1 | tee "$CI_ARTIFACTS/r11.6-android-api37-emulator.log"
+              2>&1 | tee "$CI_ARTIFACTS/r11.8-android-api37-emulator.log"
 
-      - name: Package exact R11.6 source changes for review
+      - name: Package exact R11.8 source changes for review
         if: always()
         shell: bash
         run: |
           set -euo pipefail
           if [ -f ci-artifacts/r11-changed-files.txt ]; then
-            stage="$RUNNER_TEMP/r11-source-patch"
+            stage="$RUNNER_TEMP/r11.8-source-patch"
             mkdir -p "$stage"
             while IFS= read -r path; do
               [ -n "$path" ] || continue
@@ -250,17 +212,16 @@ jobs:
               mkdir -p "$stage/$(dirname "$path")"
               cp -- "$path" "$stage/$path"
             done < ci-artifacts/r11-changed-files.txt
-            (cd "$stage" && zip -qr "$GITHUB_WORKSPACE/ci-artifacts/CopyACGN-R11-Source-Patch.zip" .)
+            (cd "$stage" && zip -qr "$GITHUB_WORKSPACE/ci-artifacts/CopyACGN-R11.8-Source-Patch.zip" .)
           fi
 
-      - name: Commit and push verified R11.6 source changes only
+      - name: Commit and push verified R11.8 source changes only
         id: commit
         if: success() && inputs.commit_changes
         continue-on-error: true
         shell: bash
         env:
-          R11_ZIP_PATH: ${{ inputs.r11_zip_path }}
-          UPDATE_ZIP_PATH: ${{ inputs.update_zip_path }}
+          ZIP_PATH: ${{ inputs.zip_path }}
         run: |
           set -euo pipefail
           test -s ci-artifacts/r11-changed-files.txt
@@ -277,20 +238,18 @@ jobs:
             test -f "$path"
             git add -- "$path"
           done < ci-artifacts/r11-changed-files.txt
-          for input_zip in "$R11_ZIP_PATH" "$UPDATE_ZIP_PATH"; do
-            if [ -f "$input_zip" ] && git ls-files --error-unmatch "$input_zip" >/dev/null 2>&1; then
-              git rm -- "$input_zip"
-            fi
-          done
+          if [ -f "$ZIP_PATH" ] && git ls-files --error-unmatch "$ZIP_PATH" >/dev/null 2>&1; then
+            git rm -- "$ZIP_PATH"
+          fi
           git diff --cached --check
           if git diff --cached --quiet; then
-            echo "No staged R11 source changes to commit."
+            echo "No staged R11.8 source changes to commit."
             exit 0
           fi
-          git commit -m "Apply R11.6 immersive reader and local data/playback improvements"
+          git commit -m "Apply R11.8 anime search and fuzzy matching fixes"
           git push origin "HEAD:${GITHUB_REF_NAME}"
 
-      - name: Write R11.6 execution report
+      - name: Write R11.8 execution report
         if: always()
         shell: bash
         env:
@@ -301,7 +260,7 @@ jobs:
           set -euo pipefail
           mkdir -p ci-artifacts
           {
-            echo "# CopyACGN R11.6 Actions execution report"
+            echo "# CopyACGN R11.8 Actions execution report"
             echo
             echo "- Repository: ${GITHUB_REPOSITORY}"
             echo "- Branch: ${GITHUB_REF_NAME}"
@@ -311,32 +270,32 @@ jobs:
             echo "- API 37 emulator regression: ${EMULATOR_OUTCOME:-not-run}"
             echo "- Commit/push step: ${COMMIT_OUTCOME:-not-run}"
             echo
-            echo "The uploaded source-patch ZIP contains only source and test files changed by R11.6. CI logs and the two input ZIPs are not staged into git."
-            echo "Playback caching is persistent and capped at 1.5 GiB; it stores media ranges/segments requested by the player. It does not silently download an entire remote episode. Full offline downloads continue to require affirmative source permission in the existing download pipeline."
-            echo "Manga and light-novel readers expose an immersive mode that hides reader chrome and Android system bars; tapping the reading canvas restores controls, while edge swipes can reveal transient system bars."
+            echo "R11.8 combines the R10.2 source overlay, the R11 data/playback patch, the R11.7 patcher correction, and the R11.8 anime-search changes into one ordered package and one workflow."
+            echo "Anime-only fuzzy matching runs locally over up to two catalog pages (80 records per page), caches the selected source catalog for 10 minutes, and does not bypass active filters or alter manga/light-novel search."
+            echo "A confirmed empty anime search is presented as no results. Actual network, authorization, rate-limit and malformed-response errors remain errors."
             if [ "${COMMIT_OUTCOME:-}" = "failure" ]; then
               echo "The repository token or branch policy did not permit the push. Review the source-patch and logs artifacts; no push success is claimed."
             fi
             if [ "${BUILD_OUTCOME:-}" != "success" ] || [ "${EMULATOR_OUTCOME:-}" != "success" ]; then
-              echo "One or more validation stages did not pass. Review the artifacts; no successful R11 test claim is made."
+              echo "One or more validation stages did not pass. Review the artifacts; no successful R11.8 test claim is made."
             fi
-          } > ci-artifacts/R11.6-ACTIONS-REPORT.md
+          } > ci-artifacts/R11.8-ACTIONS-REPORT.md
 
-      - name: Upload R11.6 APK
+      - name: Upload R11.8 APK
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: CopyACGN-Android-APK-R11.6
+          name: CopyACGN-Android-APK-R11.8
           path: androidApp/build/outputs/apk/debug/*.apk
           if-no-files-found: warn
           compression-level: 0
           retention-days: 14
 
-      - name: Upload R11.6 source patch, reports and logs
+      - name: Upload R11.8 source patch, reports and logs
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: CopyACGN-R11.6-Reports
+          name: CopyACGN-R11.8-Reports
           path: |
             ci-artifacts/**
             androidApp/build/reports/**
