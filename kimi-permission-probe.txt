@@ -1,0 +1,4 @@
+CopyACGN GitHub write permission probe.
+Scope: contents
+Timestamp: 2026-12-31T11:31+08:00
+This file will be deleted after verification.
